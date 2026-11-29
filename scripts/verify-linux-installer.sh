@@ -50,7 +50,9 @@ for tarball in dist/*linux-*.tar.gz; do
   echo "== 检查 Linux $arch =="
   [ -x "$app_src/material-balancer" ] || fail "主程序不可执行"
   [ -f "$app_src/install.sh" ] || fail "缺少 install.sh"
-  [ "$(stat -c '%a' "$app_src/chrome-sandbox")" = "4755" ] || fail "tar 内 chrome-sandbox 不是 4755"
+  # 普通用户解包时 GNU tar 会主动剥离 SUID，必须检查归档元数据而不是解包结果
+  tar tvzf "$tarball" | grep '/chrome-sandbox$' | grep -q 'rws' ||
+    fail "tar 归档内 chrome-sandbox 不是 4755"
   grep -aq 'Electron/33\.4\.11' "$app_src/material-balancer" || fail "Linux 产物未使用兼容版 Electron 33.4.11"
   check_glibc "$app_src"
 
@@ -99,11 +101,12 @@ for deb in dist/*linux-*.deb; do
   control="$(dpkg-deb -f "$deb")"
   echo "$control" | grep -q '^Package: material-balancer$' || fail "deb Package 字段异常"
   echo "$control" | grep -q '^Maintainer: .*<.*@.*>' || fail "deb Maintainer 不是标准 Name <email>"
+  dpkg-deb -c "$deb" | grep 'chrome-sandbox$' | grep -q 'rws' ||
+    fail "deb 归档内 chrome-sandbox 不是 4755"
   extract="$TMP/deb-$(basename "$deb")"
   dpkg-deb -x "$deb" "$extract"
   helper="$(find "$extract" -name chrome-sandbox -type f -print -quit)"
   [ -n "$helper" ] || fail "deb 内缺少 chrome-sandbox"
-  [ "$(stat -c '%a' "$helper")" = "4755" ] || fail "deb 内 chrome-sandbox 不是 4755"
 done
 
 echo "Linux 安装器验收全部通过。"
