@@ -1,0 +1,14 @@
+extends: ./electron-builder.yml
+# Electron 34+ 的 Linux 二进制要求 GLIBC 2.29，麒麟 V10 SP1 为 GLIBC 2.28。
+# Linux 专用构建固定在 Electron 33（实测最高 GLIBC 2.25），Windows 仍使用新版 Electron。
+electronVersion: 33.4.11
+linux:
+  target:
+    - target: deb
+      arch:
+        - x64
+        - arm64
+    - target: tar.gz
+      arch:
+        - x64
+        - arm64

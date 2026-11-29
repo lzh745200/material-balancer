@@ -1,6 +1,6 @@
 {
   "name": "material-balancer",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "description": "物资均衡分配工具 - 将物资清单公平分配给若干人员并生成可打印的 A4 签字表格（完全离线）",
   "main": "out/main/index.js",
   "author": "Material Balancer Team",
@@ -24,8 +24,9 @@
     "icons": "node scripts/gen-icons.mjs",
     "ppt": "node scripts/build-ppt.cjs",
     "dist:win": "npm run build && electron-builder --win --x64",
-    "dist:linux": "npm run build && electron-builder --linux",
-    "dist": "npm run build && electron-builder -mwl"
+    "dist:linux": "npm run build && electron-builder --linux --x64 --arm64 --config electron-builder.linux.yml",
+    "verify:linux": "bash scripts/verify-linux-installer.sh",
+    "dist": "npm run dist:win && npm run dist:linux"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",

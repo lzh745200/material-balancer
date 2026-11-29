@@ -1,71 +1,484 @@
 #!/bin/bash
-# 物资均衡分配工具 · 一键安装/卸载脚本（麒麟 V10 / Debian 系）
+# 物资均衡分配工具 · 麒麟 / Linux 一键安装器
 #
-# 背景：麒麟 V10 自带的 deb 图形安装器（Python 实现）解析第三方 deb 时
-# 可能报 "local variable 'deb' referenced before assignment" 而无法安装。
-# 本脚本完全不依赖系统安装器：解压 tar.gz 后执行一次即可完成安装。
+# 重要：麒麟 V10 的 kylin-installer 图形安装器存在已知 Python 缺陷
+# （UnboundLocalError: local variable 'deb' referenced before assignment）。
+# 本脚本与 .run 自解压安装器完全不调用 kylin-installer，直接用文件和权限 API 安装，
+# 因此不会触发该错误。deb 仅保留给 `sudo apt install ./xxx.deb` 命令行场景。
 #
 # 用法：
-#   sudo bash install.sh             # 系统级安装到 /opt（含桌面菜单）
-#   bash install.sh                  # 无 root 时安装到 ~/.local/opt（仅当前用户）
-#   sudo bash install.sh uninstall   # 卸载（清掉程序与桌面快捷方式，不动用户数据）
-set -e
+#   bash install.sh                  # 普通用户：安装到 ~/.local/opt/material-balancer
+#   sudo bash install.sh             # 系统级：安装到 /opt/material-balancer
+#   sudo bash install.sh uninstall   # 卸载程序（保留用户项目与草稿）
+#   bash install.sh --help
+#
+# 仅供自动化测试：--prefix DIR --no-desktop --skip-runtime-check
+set -Eeuo pipefail
 
-uninstall() {
-  for DEST in "/opt/物资均衡分配工具" "$HOME/.local/opt/物资均衡分配工具"; do
-    if [ -d "$DEST" ]; then
-      echo "移除 $DEST"
-      rm -rf "$DEST"
+APP_ID="material-balancer"
+APP_NAME="物资均衡分配工具"
+MIN_GLIBC="2.25"
+MODE="install"
+SCOPE="auto"
+PREFIX_OVERRIDE=""
+NO_DESKTOP=0
+SKIP_RUNTIME_CHECK=0
+SRC="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
+
+BACKUP=""
+INSTALL_COMMITTED=0
+
+on_error() {
+  local code=$?
+  echo >&2
+  echo "安装失败（退出码 $code，脚本第 $1 行）。" >&2
+  if [ "$INSTALL_COMMITTED" = "0" ] && [ -n "${DEST:-}" ] && [ -n "$BACKUP" ] && [ -e "$BACKUP" ]; then
+    echo "正在回滚到安装前版本……" >&2
+    rm -rf -- "$DEST" 2>/dev/null || true
+    mv -- "$BACKUP" "$DEST" 2>/dev/null || true
+  fi
+  echo "请复制以上错误信息用于排查。" >&2
+  exit "$code"
+}
+trap 'on_error $LINENO' ERR
+
+die() {
+  echo "错误：$*" >&2
+  exit 1
+}
+
+usage() {
+  cat <<'EOF'
+物资均衡分配工具 · 一键安装器
+
+用法：
+  bash install.sh                 普通用户安装（无需 root，推荐）
+  sudo bash install.sh            系统级安装到 /opt/material-balancer
+  bash install.sh uninstall       卸载当前用户安装
+  sudo bash install.sh uninstall  卸载系统级安装
+
+选项：
+  --user              强制用户级安装（默认）
+  --system            强制系统级安装（需要 sudo/root）
+  --prefix DIR        自定义安装目录（自动化测试用）
+  --no-desktop        不创建桌面与开始菜单快捷方式
+  --skip-runtime-check 跳过架构、依赖与启动自检（仅打包测试用）
+  -h, --help          显示本帮助
+
+说明：
+  麒麟 V10 双击 deb 出现的 UnboundLocalError 来自系统 kylin-installer，
+  本脚本与该图形安装器无关，因此可作为稳定的一键安装入口。
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    uninstall|--uninstall|-u) MODE="uninstall"; shift ;;
+    --user) SCOPE="user"; shift ;;
+    --system) SCOPE="system"; shift ;;
+    --prefix)
+      [ "$#" -ge 2 ] || die "--prefix 缺少目录参数"
+      PREFIX_OVERRIDE="$2"
+      shift 2
+      ;;
+    --prefix=*)
+      PREFIX_OVERRIDE="${1#--prefix=}"
+      shift
+      ;;
+    --no-desktop) NO_DESKTOP=1; shift ;;
+    --skip-runtime-check|--no-self-test) SKIP_RUNTIME_CHECK=1; shift ;;
+    --from-run) shift ;;
+    -h|--help) usage; exit 0 ;;
+    --) shift; break ;;
+    *) die "未知参数：$1（使用 --help 查看用法）" ;;
+  esac
+done
+
+[ "$(uname -s 2>/dev/null || true)" = "Linux" ] || {
+  [ "$SKIP_RUNTIME_CHECK" = "1" ] || die "此安装器仅支持 Linux / 麒麟系统"
+}
+
+EUID_VALUE="${EUID:-$(id -u)}"
+if [ "$SCOPE" = "auto" ]; then
+  if [ "$EUID_VALUE" -eq 0 ]; then SCOPE="system"; else SCOPE="user"; fi
+fi
+
+TARGET_USER="$(id -un)"
+TARGET_HOME="${HOME:-}"
+if [ "$EUID_VALUE" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
+  TARGET_USER="${SUDO_USER}"
+  TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || true)"
+  [ -n "$TARGET_HOME" ] || die "无法确定用户 $TARGET_USER 的主目录"
+fi
+[ -n "$TARGET_HOME" ] || die "无法确定当前用户主目录"
+
+if [ -n "$PREFIX_OVERRIDE" ]; then
+  SCOPE="custom"
+  case "$PREFIX_OVERRIDE" in
+    /*) ;;
+    *) PREFIX_OVERRIDE="$PWD/$PREFIX_OVERRIDE" ;;
+  esac
+  PREFIX_PARENT="$(dirname -- "$PREFIX_OVERRIDE")"
+  mkdir -p -- "$PREFIX_PARENT"
+  DEST="$(cd -P -- "$PREFIX_PARENT" && pwd)/$(basename -- "$PREFIX_OVERRIDE")"
+  BIN_DIR="$DEST/bin"
+  APPS_DIR=""
+elif [ "$SCOPE" = "system" ]; then
+  [ "$EUID_VALUE" -eq 0 ] || die "系统级安装需要管理员权限，请使用：sudo bash $0"
+  DEST="/opt/material-balancer"
+  BIN_DIR="/usr/local/bin"
+  APPS_DIR="/usr/share/applications"
+else
+  [ "$EUID_VALUE" -ne 0 ] || die "用户级安装请勿使用 sudo：bash $0"
+  DEST="$TARGET_HOME/.local/opt/material-balancer"
+  BIN_DIR="$TARGET_HOME/.local/bin"
+  APPS_DIR="$TARGET_HOME/.local/share/applications"
+fi
+
+[ -n "$DEST" ] && [ "$DEST" != "/" ] || die "非法的安装目录"
+
+desktop_dirs() {
+  local out=()
+  [ -n "$APPS_DIR" ] && out+=("$APPS_DIR")
+  local desktop_dir=""
+  if [ "$EUID_VALUE" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+    desktop_dir="$(sudo -u "$TARGET_USER" env HOME="$TARGET_HOME" xdg-user-dir DESKTOP 2>/dev/null || true)"
+  elif command -v xdg-user-dir >/dev/null 2>&1; then
+    desktop_dir="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+  fi
+  if [ -z "$desktop_dir" ] || [ "$desktop_dir" = "$TARGET_HOME" ]; then
+    for candidate in "$TARGET_HOME/桌面" "$TARGET_HOME/Desktop"; do
+      if [ -d "$candidate" ]; then desktop_dir="$candidate"; break; fi
+    done
+  fi
+  if [ -n "$desktop_dir" ] && [ "$desktop_dir" != "/" ]; then
+    out+=("$desktop_dir")
+  fi
+  if [ "${#out[@]}" -gt 0 ]; then
+    printf '%s\n' "${out[@]}"
+  fi
+}
+
+remove_shortcuts() {
+  local dir
+  while IFS= read -r dir; do
+    [ -n "$dir" ] || continue
+    rm -f -- "$dir/material-balancer.desktop" "$dir/物资均衡分配工具.desktop" 2>/dev/null || true
+  done < <(desktop_dirs)
+}
+
+remove_bin_link() {
+  local link="$1/material-balancer"
+  if [ -L "$link" ]; then
+    local target
+    target="$(readlink "$link" 2>/dev/null || true)"
+    case "$target" in
+      "$DEST/material-balancer"|"/opt/material-balancer/material-balancer"|"$HOME/.local/opt/material-balancer/material-balancer"|"$HOME/.local/opt/物资均衡分配工具/material-balancer")
+        rm -f -- "$link"
+        ;;
+    esac
+  fi
+}
+
+do_uninstall() {
+  if [ "$SCOPE" = "system" ] && [ "$EUID_VALUE" -ne 0 ]; then
+    die "卸载系统级安装需要：sudo bash $0 uninstall"
+  fi
+
+  local dirs=("$DEST")
+  if [ "$SCOPE" != "custom" ]; then
+    if [ "$SCOPE" = "system" ]; then
+      dirs+=("/opt/material-balancer" "/opt/物资均衡分配工具")
+    else
+      dirs+=("$TARGET_HOME/.local/opt/material-balancer" "$TARGET_HOME/.local/opt/物资均衡分配工具")
+    fi
+  fi
+
+  local d
+  for d in "${dirs[@]}"; do
+    [ -n "$d" ] && [ "$d" != "/" ] || continue
+    if [ -e "$d" ] || [ -L "$d" ]; then
+      echo "移除 $d"
+      rm -rf -- "$d"
     fi
   done
-  for D in "/usr/share/applications" "$HOME/.local/share/applications"; do
-    rm -f "$D/material-balancer.desktop" 2>/dev/null || true
-  done
-  echo "卸载完成。用户数据（草稿 / 最近文件）保留在 ~/.config，可手动删除。"
+
+  if [ "$SCOPE" != "custom" ]; then
+    remove_shortcuts
+  fi
+  remove_bin_link "$BIN_DIR"
+  if [ "$SCOPE" = "system" ]; then
+    remove_bin_link "/usr/local/bin"
+  fi
+  if command -v update-desktop-database >/dev/null 2>&1 && [ -n "$APPS_DIR" ]; then
+    update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
+  fi
+
+  echo "卸载完成。项目文件、草稿与最近记录均保留在用户目录中。"
   exit 0
 }
 
-[ "$1" = "uninstall" ] && uninstall
-
-SRC="$(cd "$(dirname "$0")" && pwd)"
-DEST="/opt/物资均衡分配工具"
-
-if [ "$(id -u)" = "0" ]; then
-  DESKTOP_DIR="/usr/share/applications"
-else
-  DEST="$HOME/.local/opt/物资均衡分配工具"
-  DESKTOP_DIR="$HOME/.local/share/applications"
+if [ "$MODE" = "uninstall" ]; then
+  do_uninstall
 fi
 
+# ---------- 安装前检查 ----------
+
+for required in material-balancer resources/app.asar chrome-sandbox; do
+  [ -e "$SRC/$required" ] || die "安装包不完整，缺少：$required"
+done
+[ -f "$SRC/material-balancer" ] || die "主程序缺失：$SRC/material-balancer"
+
+detect_binary_arch() {
+  local magic machine
+  magic="$(od -An -tx1 -N4 "$SRC/material-balancer" 2>/dev/null | tr -d ' \n')"
+  [ "$magic" = "7f454c46" ] || { echo "unknown"; return; }
+  machine="$(od -An -tu2 -j18 -N2 "$SRC/material-balancer" 2>/dev/null | tr -d '[:space:]')"
+  case "$machine" in
+    62) echo "x64" ;;
+    183) echo "arm64" ;;
+    *) echo "unknown" ;;
+  esac
+}
+
+normalize_arch() {
+  case "$1" in
+    x86_64|amd64) echo "x64" ;;
+    aarch64|arm64) echo "arm64" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+version_ge() {
+  [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]
+}
+
+check_runtime_prerequisites() {
+  local host_arch package_arch glibc_version missing package_hint missing_packages
+  host_arch="$(normalize_arch "$(uname -m)")"
+  package_arch="$(detect_binary_arch)"
+
+  if [ "$package_arch" != "unknown" ] && [ "$host_arch" != "$package_arch" ]; then
+    die "安装包架构为 $package_arch，当前电脑为 $host_arch。请下载对应架构的安装包。"
+  fi
+
+  glibc_version="$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}' || true)"
+  if [ -z "$glibc_version" ] && command -v ldd >/dev/null 2>&1; then
+    glibc_version="$(ldd --version 2>/dev/null | awk 'NR==1{print $NF; exit}' || true)"
+  fi
+  if [ -n "$glibc_version" ] && ! version_ge "$glibc_version" "$MIN_GLIBC"; then
+    die "系统 GLIBC 为 $glibc_version，应用至少需要 $MIN_GLIBC。请升级到麒麟 V10 SP1/SP2 或更新版本。"
+  fi
+
+  if command -v ldd >/dev/null 2>&1; then
+    missing="$(ldd "$SRC/material-balancer" 2>&1 | awk '/not found/{print $1}' | sort -u || true)"
+    if [ -n "$missing" ]; then
+      missing_packages=""
+      while IFS= read -r lib; do
+        [ -n "$lib" ] || continue
+        case "$lib" in
+          libgtk-3.so.0) package_hint="libgtk-3-0" ;;
+          libnss3.so) package_hint="libnss3" ;;
+          libnssutil3.so) package_hint="libnss3" ;;
+          libsmime3.so) package_hint="libnss3" ;;
+          libasound.so.2) package_hint="libasound2" ;;
+          libgbm.so.1) package_hint="libgbm1" ;;
+          libxss.so.1) package_hint="libxss1" ;;
+          libatk-1.0.so.0) package_hint="libatk1.0-0" ;;
+          libatk-bridge-2.0.so.0) package_hint="libatk-bridge2.0-0" ;;
+          libatspi.so.0) package_hint="libatspi2.0-0" ;;
+          libcups.so.2) package_hint="libcups2" ;;
+          libdrm.so.2) package_hint="libdrm2" ;;
+          libxkbcommon.so.0) package_hint="libxkbcommon0" ;;
+          libXcomposite.so.1) package_hint="libxcomposite1" ;;
+          libXdamage.so.1) package_hint="libxdamage1" ;;
+          libXrandr.so.2) package_hint="libxrandr2" ;;
+          libpango-1.0.so.0) package_hint="libpango-1.0-0" ;;
+          libcairo.so.2) package_hint="libcairo2" ;;
+          *) package_hint="$lib" ;;
+        esac
+        missing_packages="$missing_packages $package_hint"
+      done <<< "$missing"
+      missing_packages="$(printf '%s\n' $missing_packages | sort -u | tr '\n' ' ' | sed 's/ $//')"
+      die "缺少运行库：$missing。可尝试：sudo apt install $missing_packages"
+    fi
+  fi
+
+  if command -v dpkg-query >/dev/null 2>&1; then
+    local kylin_installer_version
+    kylin_installer_version="$(dpkg-query -W -f='${Version}' kylin-installer 2>/dev/null || true)"
+    if [ -n "$kylin_installer_version" ]; then
+      echo "检测到麒麟图形安装器 kylin-installer $kylin_installer_version。"
+      echo "本安装流程不会调用它，因此不会出现 local variable 'deb' 报错。"
+    fi
+  fi
+}
+
+echo "物资均衡分配工具 · 一键安装"
 echo "安装目录：$DEST"
-mkdir -p "$DEST"
-# 升级安装：先清掉旧文件，避免不同版本残留混杂
-rm -rf "$DEST"/*
-cp -rf "$SRC/." "$DEST/"
+if [ "$SKIP_RUNTIME_CHECK" = "0" ]; then
+  check_runtime_prerequisites
+else
+  echo "已跳过架构/依赖/启动自检（测试模式）。"
+fi
 
-# 沙箱助手必须为 root 所有且带 SUID 位（4755）；失败不影响启动（应用会自动降级）
-chown root:root "$DEST/chrome-sandbox" 2>/dev/null || true
-chmod 4755 "$DEST/chrome-sandbox" 2>/dev/null || true
-chmod +x "$DEST/material-balancer" 2>/dev/null || true
+# ---------- 先复制到同文件系统暂存目录，校验通过后再切换 ----------
 
-# 桌面菜单快捷方式
-mkdir -p "$DESKTOP_DIR"
-cat > "$DESKTOP_DIR/material-balancer.desktop" <<EOF
+PARENT="$(dirname -- "$DEST")"
+mkdir -p -- "$PARENT"
+STAGE="$(mktemp -d "$PARENT/.${APP_ID}.install.XXXXXX")"
+STAGE_APP="$STAGE/app"
+
+cleanup_stage() {
+  [ -n "${STAGE:-}" ] && [ -d "$STAGE" ] && rm -rf -- "$STAGE"
+}
+trap 'cleanup_stage' EXIT
+
+cp -a -- "$SRC/." "$STAGE_APP/"
+chmod 0755 "$STAGE_APP/material-balancer" "$STAGE_APP/chrome-sandbox" 2>/dev/null || true
+
+if [ "$SCOPE" = "system" ]; then
+  chown -R root:root "$STAGE_APP"
+  chmod 4755 "$STAGE_APP/chrome-sandbox" 2>/dev/null || true
+  chmod 0755 "$STAGE"
+else
+  chmod 0755 "$STAGE" 2>/dev/null || true
+  chmod 0755 "$STAGE_APP/chrome-sandbox" 2>/dev/null || true
+fi
+
+run_self_test() {
+  [ "$SKIP_RUNTIME_CHECK" = "0" ] || return 0
+  if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
+    echo "提示：当前没有图形会话，跳过启动自检。安装完成后请在桌面环境运行一次。"
+    return 0
+  fi
+  command -v timeout >/dev/null 2>&1 || {
+    echo "提示：系统缺少 timeout，跳过启动自检。"
+    return 0
+  }
+
+  local output=""
+  local runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u "$TARGET_USER" 2>/dev/null || echo 0)}"
+  if [ "$EUID_VALUE" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+    output="$(sudo -u "$TARGET_USER" env \
+      HOME="$TARGET_HOME" \
+      DISPLAY="${DISPLAY:-}" \
+      XAUTHORITY="${XAUTHORITY:-$TARGET_HOME/.Xauthority}" \
+      WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}" \
+      XDG_RUNTIME_DIR="$runtime_dir" \
+      MB_DISABLE_GPU=1 \
+      timeout 25 "$STAGE_APP/material-balancer" --self-test 2>&1 || true)"
+  else
+    output="$(env \
+      HOME="$TARGET_HOME" \
+      MB_DISABLE_GPU=1 \
+      XDG_RUNTIME_DIR="$runtime_dir" \
+      timeout 25 "$STAGE_APP/material-balancer" --self-test 2>&1 || true)"
+  fi
+
+  if ! printf '%s\n' "$output" | grep -q '^MATERIAL_BALANCER_SELF_TEST='; then
+    echo "启动自检失败，安装已停止（旧版本保持不变）：" >&2
+    printf '%s\n' "$output" >&2
+    echo >&2
+    echo "请将以上输出反馈给维护者；如为旧版麒麟，请先确认 GLIBC >= $MIN_GLIBC。" >&2
+    exit 1
+  fi
+  echo "启动自检通过：$(printf '%s\n' "$output" | sed -n 's/^MATERIAL_BALANCER_SELF_TEST=//p' | tail -n1)"
+}
+
+run_self_test
+
+# 原子切换：先移走旧目录，失败则回滚
+if [ -e "$DEST" ] || [ -L "$DEST" ]; then
+  BACKUP="$PARENT/.${APP_ID}.previous.$$"
+  mv -- "$DEST" "$BACKUP"
+fi
+if ! mv -- "$STAGE_APP" "$DEST"; then
+  if [ -n "$BACKUP" ] && [ -e "$BACKUP" ]; then mv -- "$BACKUP" "$DEST"; fi
+  die "无法写入安装目录：$DEST"
+fi
+
+# 兼容从 v1.1.2 及更早的中文目录升级
+if [ "$SCOPE" = "system" ] && [ -d "/opt/物资均衡分配工具" ]; then
+  rm -rf -- "/opt/物资均衡分配工具"
+elif [ "$SCOPE" = "user" ] && [ -d "$TARGET_HOME/.local/opt/物资均衡分配工具" ]; then
+  rm -rf -- "$TARGET_HOME/.local/opt/物资均衡分配工具"
+fi
+
+# ---------- 命令入口与桌面快捷方式 ----------
+
+mkdir -p -- "$BIN_DIR"
+ln -sfn -- "$DEST/material-balancer" "$BIN_DIR/material-balancer"
+
+write_desktop_file() {
+  local file="$1"
+  cat > "$file" <<EOF
 [Desktop Entry]
 Type=Application
-Name=物资均衡分配工具
-Name[zh_CN]=物资均衡分配工具
+Version=1.0
+Name=$APP_NAME
+Name[zh_CN]=$APP_NAME
 Comment=将物资清单公平分配给人员并生成 A4 签字表格（完全离线）
-Exec=$DEST/material-balancer
+Exec="$DEST/material-balancer"
+TryExec=$DEST/material-balancer
 Icon=$DEST/resources/icon.png
 Terminal=false
-Categories=Utility;
+Categories=Office;Utility;
+StartupNotify=true
 StartupWMClass=material-balancer
 EOF
+}
 
-update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
+install_shortcuts() {
+  [ "$NO_DESKTOP" = "0" ] || return 0
+  [ -n "$APPS_DIR" ] || return 0
 
+  mkdir -p -- "$APPS_DIR"
+  write_desktop_file "$APPS_DIR/material-balancer.desktop"
+  chmod 0644 "$APPS_DIR/material-balancer.desktop"
+
+  local desktop_dir=""
+  if [ "$EUID_VALUE" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+    desktop_dir="$(sudo -u "$TARGET_USER" env HOME="$TARGET_HOME" xdg-user-dir DESKTOP 2>/dev/null || true)"
+  elif command -v xdg-user-dir >/dev/null 2>&1; then
+    desktop_dir="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+  fi
+  if [ -z "$desktop_dir" ] || [ "$desktop_dir" = "$TARGET_HOME" ]; then
+    for candidate in "$TARGET_HOME/桌面" "$TARGET_HOME/Desktop"; do
+      if [ -d "$candidate" ]; then desktop_dir="$candidate"; break; fi
+    done
+  fi
+  if [ -n "$desktop_dir" ] && [ "$desktop_dir" != "/" ]; then
+    mkdir -p -- "$desktop_dir"
+    write_desktop_file "$desktop_dir/material-balancer.desktop"
+    chmod 0755 "$desktop_dir/material-balancer.desktop"
+    if [ "$EUID_VALUE" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+      chown "$TARGET_USER:" "$desktop_dir/material-balancer.desktop" 2>/dev/null || true
+      sudo -u "$TARGET_USER" gio set "$desktop_dir/material-balancer.desktop" metadata::trusted true >/dev/null 2>&1 || true
+    else
+      gio set "$desktop_dir/material-balancer.desktop" metadata::trusted true >/dev/null 2>&1 || true
+    fi
+  fi
+
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
+  fi
+}
+
+install_shortcuts
+
+INSTALL_COMMITTED=1
+if [ -n "$BACKUP" ] && [ -e "$BACKUP" ]; then
+  rm -rf -- "$BACKUP"
+fi
+
+echo
 echo "安装完成。"
-echo "  - 从桌面/开始菜单打开「物资均衡分配工具」"
-echo "  - 或直接运行：$DEST/material-balancer"
-echo "  - 卸载：sudo bash $DEST/install.sh uninstall"
+echo "  - 启动：桌面或开始菜单中的「$APP_NAME」"
+echo "  - 命令：$DEST/material-balancer"
+echo "  - 诊断：$DEST/material-balancer --self-test"
+echo "  - 卸载：sudo bash \"$DEST/install.sh\" uninstall（用户级安装去掉 sudo）"
+case ":$PATH:" in
+  *":$BIN_DIR:"*) ;;
+  *) echo "  提示：$BIN_DIR 不在 PATH 中，可直接使用上面的完整路径。" ;;
+esac

@@ -13,17 +13,18 @@ import { isAllowedRendererUrl } from './security'
  * 此时自动降级为无沙箱模式（应用完全离线，风险可控），
  * 而不是弹一个用户看不懂的 FATAL 报错。以 root 运行时也必须降级。
  */
+let linuxSandboxHelperUsable = true
 if (process.platform === 'linux') {
   const isRoot = typeof process.getuid === 'function' && process.getuid() === 0
   const helper = path.join(path.dirname(process.execPath), 'chrome-sandbox')
-  let sandboxOk = false
+  linuxSandboxHelperUsable = false
   try {
     const st = fs.statSync(helper)
-    sandboxOk = (st.mode & 0o4000) !== 0 && st.uid === 0
+    linuxSandboxHelperUsable = (st.mode & 0o4000) !== 0 && st.uid === 0
   } catch {
     // 助手不存在同样视为不可用
   }
-  if (isRoot || !sandboxOk) {
+  if (isRoot || !linuxSandboxHelperUsable) {
     app.commandLine.appendSwitch('no-sandbox')
     app.commandLine.appendSwitch('disable-setuid-sandbox')
     console.warn('[main] SUID 沙箱不可用，已自动降级为 no-sandbox 模式启动')
@@ -128,35 +129,81 @@ function createWindow(): BrowserWindow {
 
 // 界面操作通过窗口内工具栏与应用菜单（Ctrl+N/O/S/P）完成
 
-const gotSingleInstanceLock = app.requestSingleInstanceLock()
-if (!gotSingleInstanceLock) {
-  app.quit()
-} else {
-  ipcMain.on(IPC.ProjectDirtyChanged, (e, dirty: unknown) => {
-    if (!isTrustedRenderer(e.sender)) {
-      rendererDirtyByContents.delete(e.sender.id)
-      return
-    }
-    rendererDirtyByContents.set(e.sender.id, dirty === true)
-  })
-
-  app.on('second-instance', () => {
-    const [win] = BrowserWindow.getAllWindows()
-    if (win) {
-      if (win.isMinimized()) win.restore()
-      win.focus()
-    }
-  })
-
-  app.whenReady().then(() => {
-    registerIpcHandlers((e) => isTrustedRenderer(e.sender))
-    createWindow()
-    app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+/**
+ * 安装器运行时诊断：不创建窗口，只验证 Electron/GLIBC/资源是否可加载。
+ * 输出固定前缀的 JSON，供 install.sh 与售后远程排查使用。
+ */
+function runSelfTest(): void {
+  app
+    .whenReady()
+    .then(() => {
+      const report = process.report?.getReport()
+      const header =
+        report && 'header' in report
+          ? (report.header as { glibcVersionRuntime?: string })
+          : undefined
+      const fontDir = app.isPackaged
+        ? path.join(process.resourcesPath, 'fonts')
+        : path.join(app.getAppPath(), 'resources', 'fonts')
+      const fontFile = path.join(fontDir, 'NotoSansSC-Regular.otf')
+      const info = {
+        ok: fs.existsSync(app.getAppPath()) && fs.existsSync(fontFile),
+        appVersion: app.getVersion(),
+        electron: process.versions.electron,
+        chromium: process.versions.chrome,
+        platform: process.platform,
+        arch: process.arch,
+        glibc: header?.glibcVersionRuntime ?? null,
+        sandboxHelperUsable: process.platform === 'linux' ? linuxSandboxHelperUsable : null,
+        fontPackaged: fs.existsSync(fontFile)
+      }
+      const line = `MATERIAL_BALANCER_SELF_TEST=${JSON.stringify(info)}`
+      process.stdout.write(`${line}\n`, () => app.exit(info.ok ? 0 : 1))
+      // 防止极端情况下 stdout 回调未触发导致进程挂起
+      setTimeout(() => app.exit(info.ok ? 0 : 1), 1000).unref()
     })
-  })
+    .catch((err: unknown) => {
+      console.error('[self-test] 启动失败：', err)
+      app.exit(1)
+    })
+}
 
-  app.on('window-all-closed', () => {
+const isSelfTest =
+  process.argv.includes('--self-test') || process.argv.includes('--diagnose')
+
+if (isSelfTest) {
+  runSelfTest()
+} else {
+  const gotSingleInstanceLock = app.requestSingleInstanceLock()
+  if (!gotSingleInstanceLock) {
     app.quit()
-  })
+  } else {
+    ipcMain.on(IPC.ProjectDirtyChanged, (e, dirty: unknown) => {
+      if (!isTrustedRenderer(e.sender)) {
+        rendererDirtyByContents.delete(e.sender.id)
+        return
+      }
+      rendererDirtyByContents.set(e.sender.id, dirty === true)
+    })
+
+    app.on('second-instance', () => {
+      const [win] = BrowserWindow.getAllWindows()
+      if (win) {
+        if (win.isMinimized()) win.restore()
+        win.focus()
+      }
+    })
+
+    app.whenReady().then(() => {
+      registerIpcHandlers((e) => isTrustedRenderer(e.sender))
+      createWindow()
+      app.on('activate', () => {
+        if (BrowserWindow.getAllWindows().length === 0) createWindow()
+      })
+    })
+
+    app.on('window-all-closed', () => {
+      app.quit()
+    })
+  }
 }

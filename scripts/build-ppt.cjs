@@ -75,8 +75,8 @@ function arrow(s, x, y, w, color = PRIMARY) {
   s.addText("把每一份物资，都分得明明白白", { x: 0, y: 2.72, w: W, h: 0.5, fontSize: 20, fontFace: F, color: PRIM_SOFT, align: "center", charSpacing: 2, margin: 0 });
   s.addText("系统介绍 · 从功能到架构", { x: 0, y: 4.55, w: W, h: 0.4, fontSize: 16, fontFace: F, color: PRIM_SOFT, align: "center", margin: 0 });
   s.addShape(p.shapes.ROUNDED_RECTANGLE, { x: 5.99, y: 5.15, w: 1.35, h: 0.46, fill: { color: "12574F" }, rectRadius: 0.23, line: { type: "none" } });
-  s.addText("v1.1.2", { x: 5.99, y: 5.15, w: 1.35, h: 0.46, fontSize: 15, bold: true, fontFace: F, color: WHITE, align: "center", valign: "middle", margin: 0 });
-  s.addText("完全离线 · Windows x64 / 麒麟 V10 ARM64", { x: 0, y: 6.55, w: W, h: 0.35, fontSize: 13, fontFace: F, color: PRIM_SOFT, align: "center", margin: 0 });
+  s.addText("v1.1.3", { x: 5.99, y: 5.15, w: 1.35, h: 0.46, fontSize: 15, bold: true, fontFace: F, color: WHITE, align: "center", valign: "middle", margin: 0 });
+  s.addText("完全离线 · Windows x64 / 麒麟 V10 x64、ARM64", { x: 0, y: 6.55, w: W, h: 0.35, fontSize: 13, fontFace: F, color: PRIM_SOFT, align: "center", margin: 0 });
   s.addNotes("开场：一句话定位——把一份物资清单尽量公平地分给一群人，并生成可打印的 A4 签收表。强调完全离线。");
 })();
 
@@ -191,7 +191,7 @@ divider("01", "项目概述", ["项目定位", "解决的问题", "核心特性"
   stat(s, M, 4.55, 3.9, "2", "平台安装包（Win x64 / 麒麟 ARM64）");
   stat(s, 4.72, 4.55, 3.9, "100%", "离线运行，数据不出本机");
   stat(s, 8.88, 4.55, 3.9, "50", "步撤销 / 重做");
-  s.addText("数据来源：vitest 实测与 GitHub Actions CI（2026-11，v1.1.2）", { x: M, y: 6.55, w: 9, h: 0.32, fontSize: 12, fontFace: F, color: MUTED, margin: 0 });
+  s.addText("数据来源：vitest 实测与 GitHub Actions CI（2026-11，v1.1.3）", { x: M, y: 6.55, w: 9, h: 0.32, fontSize: 12, fontFace: F, color: MUTED, margin: 0 });
 })();
 
 /* =============== 8 章节页 02 =============== */
@@ -835,45 +835,45 @@ divider("04", "技术架构", ["三进程模型", "数据流动", "确定性设�
 /* =============== 34b 麒麟 V10 适配 =============== */
 (() => {
   const s = slide();
-  header(s, "KYLIN V10", "麒麟 V10 适配：三层防御，装上就能用");
-  card(s, M, 1.8, 12.23, 1.25, "FBF3E4");
+  header(s, "KYLIN V10", "麒麟 V10 适配：绕开系统安装器，自检后交付");
+  card(s, M, 1.72, 12.23, 1.48, "FBF3E4");
   s.addText([
-    { text: "两个根因（实测定位）：", options: { bold: true, color: "B45309", breakLine: true } },
-    { text: "① 系统自带 deb 图形安装器解析第三方包时自身崩溃（Python 报错），应用从未装上；", options: { color: TEXT, breakLine: true } },
-    { text: "② Electron 发行包的 chrome-sandbox 缺少 SUID 位，内核较旧的麒麟直接拒绝启动。", options: { color: TEXT } }
-  ], { x: 0.9, y: 1.8, w: 11.6, h: 1.25, fontSize: 13.5, fontFace: F, paraSpaceAfter: 4, valign: "middle", margin: 0 });
+    { text: "三个根因（实测定位）：", options: { bold: true, color: "B45309", breakLine: true } },
+    { text: "① 麒麟 deb 图形安装器 kylin-installer 的 Python 变量未初始化，第三方 deb 双击即可能崩溃；", options: { color: TEXT, breakLine: true } },
+    { text: "② Electron 37 需 GLIBC 2.29，高于麒麟 V10 SP1 的 2.28；③ 沙箱/依赖失败缺少自检与回滚。", options: { color: TEXT } }
+  ], { x: 0.9, y: 1.72, w: 11.6, h: 1.48, fontSize: 13.2, fontFace: F, paraSpaceAfter: 3, valign: "middle", margin: 0 });
 
   const layers = [
-    ["打包层", "afterPack 钩子强制 chrome-sandbox → 4755，Linux 产物出厂即带 SUID"],
-    ["安装层", "deb 安装后脚本二次修正权限；tar.gz 内置 install.sh 一键安装，完全绕开系统安装器"],
-    ["运行层", "启动时自动检测沙箱：不可用即自动降级 no-sandbox，保证必能打开；MB_DISABLE_GPU 兜底白屏"]
+    ["打包层", "Linux 固定 Electron 33（GLIBC≤2.25）；afterPack 强制 chrome-sandbox → 4755；x64 + ARM64"],
+    ["安装层", ".run 自解压一键安装，完全不调用 kylin-installer；架构/GLIBC/依赖预检，失败可回滚"],
+    ["运行层", "安装前真实 --self-test；沙箱不可用自动 no-sandbox；MB_DISABLE_GPU 兜底白屏"]
   ];
   layers.forEach(([t, d], i) => {
     const x = M + i * 4.18;
-    cardShadow(s, x, 3.3, 3.9, 2.05);
-    s.addText(String(i + 1), { x: x + 0.28, y: 3.5, w: 0.6, h: 0.6, fontSize: 26, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
-    s.addText(t, { x: x + 0.95, y: 3.58, w: 2.7, h: 0.45, fontSize: 17, bold: true, fontFace: F, color: TEXT, margin: 0 });
-    s.addText(d, { x: x + 0.3, y: 4.2, w: 3.3, h: 1.0, fontSize: 12.5, fontFace: F, color: MUTED, margin: 0 });
+    cardShadow(s, x, 3.42, 3.9, 2.05);
+    s.addText(String(i + 1), { x: x + 0.28, y: 3.6, w: 0.6, h: 0.6, fontSize: 26, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
+    s.addText(t, { x: x + 0.95, y: 3.68, w: 2.7, h: 0.45, fontSize: 17, bold: true, fontFace: F, color: TEXT, margin: 0 });
+    s.addText(d, { x: x + 0.3, y: 4.3, w: 3.3, h: 1.0, fontSize: 12.3, fontFace: F, color: MUTED, margin: 0 });
   });
-  card(s, M, 5.7, 12.23, 1.0, PANEL);
+  card(s, M, 5.72, 12.23, 0.95, PANEL);
   s.addText([
     { text: "CI 回归防线：", options: { bold: true, color: PRIMARY } },
-    { text: "每次构建自动校验产物内 chrome-sandbox 必须为 4755（SUID）且 tar.gz 必须内置 install.sh——任何退步都会被拦下。", options: { color: TEXT } }
-  ], { x: 0.9, y: 5.7, w: 11.6, h: 1.0, fontSize: 13.5, fontFace: F, valign: "middle", margin: 0 });
-  s.addNotes("麒麟适配是 v1.1.1 的核心主题：根因两层（系统安装器缺陷 + SUID 缺失），修复三层（打包/安装/运行），CI 有回归校验。");
+    { text: "readelf 校验 GLIBC≤2.25 · Electron 33 · SUID 4755 · Xvfb 真实启动 · .run 实际安装与卸载，任何退步直接拦截。", options: { color: TEXT } }
+  ], { x: 0.9, y: 5.72, w: 11.6, h: 0.95, fontSize: 13, fontFace: F, valign: "middle", margin: 0 });
+  s.addNotes("麒麟适配 v1.1.3：三个根因——系统 deb 图形安装器 Python 缺陷、Electron 37 GLIBC 2.29 超出 V10 SP1、沙箱与依赖缺少自检。三层修复：兼容运行时与 SUID、自解压 .run、真实启动自检与回滚。");
 })();
 
 /* =============== 35 质量保障（图表页） =============== */
 (() => {
   const s = slide();
-  header(s, "QUALITY", "质量保障：113 个测试组成的安全网");
+  header(s, "QUALITY", "质量保障：115 个测试组成的安全网");
   s.addChart(p.charts.BAR, [{
     name: "测试用例数",
-    labels: ["算法", "导入/导出 IO", "数据仓库 store", "主进程/IPC", "安全校验", "界面组件"],
-    values: [23, 42, 37, 1, 4, 6]
+    labels: ["算法", "导入/导出 IO", "数据仓库 store", "主进程/IPC", "安全校验", "安装器", "界面组件"],
+    values: [23, 42, 37, 1, 4, 2, 6]
   }], {
     x: M, y: 1.95, w: 6.6, h: 4.3, barDir: "col",
-    chartColors: ["0F766E", "F59E0B", "14A89C", "8FD4CD"],
+    chartColors: ["0F766E", "F59E0B", "14A89C", "8FD4CD", "2563EB", "7C3AED", "DB2777"],
     varyColors: true, showValue: true, dataLabelPosition: "outEnd", dataLabelColor: "1F2D2B", dataLabelFontSize: 13, dataLabelFontFace: F,
     catAxisLabelColor: "647774", catAxisLabelFontSize: 12, catAxisLabelFontFace: F,
     valAxisHidden: true, valGridLine: { style: "none" }, catGridLine: { style: "none" },
@@ -907,7 +907,7 @@ divider("04", "技术架构", ["三进程模型", "数据流动", "确定性设�
   });
   s.addText("任一环节失败 → 构建直接被拦下", { x: 0, y: 3.0, w: W, h: 0.35, fontSize: 12.5, fontFace: F, color: "B45309", align: "center", margin: 0 });
   // 第二行：并行构建
-  const builds = [["Windows x64", "安装版 + 便携版"], ["Linux ARM64", "deb + tar.gz（麒麟 V10）"]];
+  const builds = [["Windows x64", "安装版 + 便携版"], ["Linux x64 / ARM64", ".run 一键安装器 + tar.gz + deb（麒麟 V10）"]];
   builds.forEach(([t, d], i) => {
     const x = 2.2 + i * 4.8;
     cardShadow(s, x, 3.7, 4.1, 1.15);
@@ -1029,7 +1029,7 @@ divider("05", "使用指南与展望", ["五步上手", "快捷键", "性能指�
   s.addShape(p.shapes.LINE, { x: 1.2, y: 2.6, w: 9.6, h: 0, line: { color: PRIM_SOFT, width: 3 } });
   const ver = [
     ["v1.0.0", "2025-08", "三策略 · 打印导出 · 项目文件 · 撤销重做", false],
-    ["v1.1.2（当前）", "2026-11", "深度审计 · 草稿/保存并发保护 · IPC 与打印隔离 · 导入格式防线 · 导出原子写 · 依赖安全升级", true],
+    ["v1.1.3（当前）", "2026-11", "麒麟一键安装 .run · GLIBC 2.25 Linux 运行时 · 安装自检与回滚 · x64/ARM64 双架构", true],
     ["未来", "—", "打印预览与边距配置 · 代码签名 · 界面主题", false]
   ];
   ver.forEach(([t, d, desc, cur], i) => {
@@ -1041,8 +1041,8 @@ divider("05", "使用指南与展望", ["五步上手", "快捷键", "性能指�
   });
   card(s, M, 5.4, 12.23, 1.15, PANEL);
   s.addText([
-    { text: "v1.1.2 深度审计修复（节选）：", options: { bold: true, color: PRIMARY, breakLine: true } },
-    { text: "草稿写失败阻止关窗 · 保存期间新编辑不误标 · 主窗口 IPC 来源校验 · 人员格式错误阻断 · PDF/Excel 原子导出 · SheetJS 安全升级", options: { color: TEXT } }
+    { text: "v1.1.3 麒麟安装修复（节选）：", options: { bold: true, color: PRIMARY, breakLine: true } },
+    { text: "绕过 kylin-installer 的 deb 变量缺陷 · .run 自解压 · GLIBC 2.25 兼容 · 架构/依赖预检 · 启动自检 · 失败回滚 · 桌面图标", options: { color: TEXT } }
   ], { x: 0.9, y: 5.4, w: 11.6, h: 1.15, fontSize: 13.5, fontFace: F, paraSpaceAfter: 5, valign: "middle", margin: 0 });
 })();
 
@@ -1055,7 +1055,7 @@ divider("05", "使用指南与展望", ["五步上手", "快捷键", "性能指�
   s.addShape(p.shapes.OVAL, { x: 8.68, y: 4.28, w: 0.68, h: 0.68, fill: { color: PRIM_MID }, line: { type: "none" } });
   s.addText("谢谢观看", { x: 0, y: 2.0, w: W, h: 1.0, fontSize: 50, bold: true, fontFace: F, color: WHITE, align: "center", charSpacing: 6, margin: 0 });
   s.addText("愿每一次发放，都分得明明白白", { x: 0, y: 3.1, w: W, h: 0.5, fontSize: 18, fontFace: F, color: PRIM_SOFT, align: "center", margin: 0 });
-  s.addText("github.com/lzh745200/material-balancer   ·   v1.1.2   ·   MIT License",
+  s.addText("github.com/lzh745200/material-balancer   ·   v1.1.3   ·   MIT License",
     { x: 0, y: 5.55, w: W, h: 0.4, fontSize: 14, fontFace: F, color: PRIM_SOFT, align: "center", margin: 0 });
 })();
 

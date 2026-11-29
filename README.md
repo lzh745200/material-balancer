@@ -1,10 +1,11 @@
 # 物资均衡分配工具（material-balancer）
 
 将一份物资清单（名称 + 单价 + 数量）尽可能公平地分配给若干人员，并生成可打印的 A4 签字表格。
-**完全离线运行**，支持 **Windows x64** 与 **麒麟 V10 / Linux ARM64**。
+**完全离线运行**，支持 **Windows x64** 与 **麒麟 V10 / Linux x64、ARM64**。
 
 > 📚 文档导航：
 > [使用手册](docs/使用手册.md)（安装 / 上手 / 功能 / FAQ，面向使用者）·
+> [麒麟安装与故障排查](docs/麒麟V10安装与故障排查.md)（deb 安装器报错根因与一键安装验收）·
 > [项目文件结构说明](docs/项目文件结构说明.md)（大白话讲解每个目录职责与「改哪儿」速查表）·
 > [系统介绍 PPT](docs/系统介绍.pptx)（44 页演示文稿，可用 `npm run ppt` 重新生成）。
 
@@ -48,7 +49,7 @@
 | PDF | 隐藏窗口渲染 HTML 模板 → `printToPDF`；内置 Noto Sans SC（OFL 许可） |
 | 导入解析 | papaparse（CSV）+ SheetJS（xlsx）+ iconv-lite（GBK 识别） |
 | 代码质量 | ESLint（flat config）+ Prettier + vue-tsc 类型检查，CI 三道闸 |
-| 打包 | electron-builder（Windows nsis/portable x64；Linux deb/tar.gz arm64） |
+| 打包 | electron-builder（Windows nsis/portable x64；Linux deb/tar.gz/自解压 `installer.run`，x64 + ARM64） |
 
 ## 本地开发
 
@@ -64,49 +65,65 @@ npm run ppt        # 重新生成 docs/系统介绍.pptx（44 页）
 
 Node.js ≥ 22（CI 使用 22，见 `.nvmrc`）。
 
-## 获取安装包（GitHub Actions 云端构建）
+## 获取安装包（GitHub Releases）
 
-安装包不在仓库中，由 CI 自动构建（先过 lint + typecheck + 测试三道闸）：
+正式安装包统一发布在 [GitHub Releases](https://github.com/lzh745200/material-balancer/releases/latest)：
 
-1. **测试构建**：推送代码到 `main` 或手动触发（Actions 页面 → Build → Run workflow），两个平台并行构建，产物在对应 Job 的 **Artifacts** 里：
-   - `windows-x64`：`material-balancer-x.y.z-win64-setup.exe`（安装版）+ `...-win64-portable.exe`（免安装绿色版）
-   - `linux-arm64`：`material-balancer-x.y.z-linux-arm64.deb` + `...-linux-arm64.tar.gz`
-2. **正式发布**：推送与 `package.json` 版本一致的标签，自动创建 GitHub Release 并附全部安装包：
+- Windows：`material-balancer-1.1.3-win64-setup.exe`、`...-win64-portable.exe`
+- Linux x64 / ARM64：
+  - `material-balancer-1.1.3-linux-<arch>-installer.run`：**推荐的一键安装器**
+  - `...-linux-<arch>.tar.gz`：解压后运行 `install.sh`
+  - `...-linux-<arch>.deb`：**仅限** `sudo apt install ./xxx.deb` 命令行安装
 
-```bash
-git tag v1.1.2
-git push origin v1.1.2
-```
+研发测试构建由 GitHub Actions 自动执行（lint → typecheck → 测试 → 双平台打包 → 安装器验收），tag 推送后才创建正式 Release。
 
-### 麒麟 V10（ARM64）安装
+### 麒麟 V10 一键安装（推荐）
 
-> **重要**：麒麟 V10 自带的 deb 图形安装器（Python 实现）解析第三方 deb 时存在已知缺陷，
-> 双击安装可能报 `local variable 'deb' referenced before assignment` —— 这是系统安装器
-> 自身的问题，与本应用无关。请改用下面**方式一（命令行安装 deb）**或**方式二（一键脚本，完全不经过系统安装器）**。
+> **根因说明**：双击 deb 报 `local variable 'deb' referenced before assignment`，来自麒麟自带的
+> `kylin-installer` 图形安装器，不是本应用脚本。任何第三方 deb 都可能触发；应用无法修改系统
+> 内部 Python 程序，因此 v1.1.3 提供完全不经过它的 `.run` 一键安装器。
 
 ```bash
-# 方式一：命令行安装 deb（标准 dpkg 路径，不经过麒麟图形安装器）
-sudo apt install ./material-balancer-*-linux-arm64.deb
-# 或：sudo dpkg -i material-balancer-*-linux-arm64.deb && sudo apt -f install
+# 1. 下载对应架构的 .run（x86_64 → linux-x64；ARM64 → linux-arm64）
+# 2. 普通用户安装（无需 root，安装到 ~/.local/opt/material-balancer）
+bash material-balancer-1.1.3-linux-arm64-installer.run
 
-# 方式二：绿色版一键安装（推荐，同样自动创建桌面菜单图标）
-tar xzf material-balancer-*-linux-arm64.tar.gz
-cd 物资均衡分配工具
-sudo bash install.sh        # 无 root 时去掉 sudo，装到 ~/.local/opt
+# 可选：系统级安装到 /opt/material-balancer（创建所有用户菜单）
+sudo bash material-balancer-1.1.3-linux-arm64-installer.run
+
+# 安装器会自动检查架构/GLIBC/依赖、实际启动自检、原子切换，并创建桌面与开始菜单图标
 ```
 
-**沙箱与启动（v1.1.1 起无需手动处理）**：
+**v1.1.3 安装链路修复**：
 
-- v1.1.1 修复了 Electron 打包产物 `chrome-sandbox` 缺少 SUID 位（默认 755）导致的
-  `FATAL: The SUID sandbox helper binary was found, but is not configured correctly`
-  启动失败：打包阶段、deb 安装后与 install.sh 都会把权限修正为 4755；
-- 即使权限仍不满足（如内核关闭了非特权 user namespace），应用也会**自动降级为
-  no-sandbox 模式启动**并在终端输出提示，保证一定打得开；
-- 如遇界面空白（老旧 ARM GPU），可改用软件渲染启动：`MB_DISABLE_GPU=1 ./material-balancer`。
+- `.run` 是单文件自解压安装器，只依赖 `bash/tar`，**完全不调用 `kylin-installer`**；
+- Linux 构建固定 Electron 33.4.11，CI 扫描所有 ELF 文件，最高仅依赖 **GLIBC 2.25**，
+  覆盖麒麟 V10 SP1（2.28）及更新版本；v1.1.2 使用 Electron 37，其 GLIBC 2.29 要求会导致
+  部分 V10 SP1 启动失败；
+- 安装前检查架构、GLIBC 与缺失运行库；先暂存并运行 `--self-test`，通过后才原子替换；
+- 图形会话下真实启动自检，失败自动回滚；支持中文 `~/桌面` 与英文 `~/Desktop`；
+- 卸载：`bash ~/.local/opt/material-balancer/install.sh --uninstall`
+  （系统安装用 `sudo bash /opt/material-balancer/install.sh --uninstall`）。
+
+**验证安装（终端）**：
+
+```bash
+~/.local/opt/material-balancer/material-balancer --self-test
+echo $?   # 0 且输出 MATERIAL_BALANCER_SELF_TEST={"ok":true,...}
+```
+
+完整根因、系统侧 deb 安装器修复方式、验收步骤见
+[麒麟 V10 安装与故障排查](docs/麒麟V10安装与故障排查.md)。
+
+**沙箱与显示**：
+
+- 系统级安装会把 `chrome-sandbox` 设为 root:root + 4755；用户级安装不保留 SUID，
+  应用自动降级 no-sandbox，保证普通用户也能启动；
+- 如遇老旧 GPU 白屏，可用软件渲染：`MB_DISABLE_GPU=1 /opt/material-balancer/material-balancer`；
+- `deb` 仅供批量部署/命令行使用，切勿双击，否则会进入有缺陷的麒麟图形安装器。
 
 依赖库：`libgtk-3`、`libnss3`、`libxss1`、`libasound2` 等（麒麟 V10 桌面版一般自带）；
-PDF / 打印所需中文字体已随包内置，不依赖系统字体。实测确认 Electron 37 的 Linux 二进制
-仅要求 GLIBC ≥ 2.25，麒麟 V10（2.28/2.31）无需任何额外处理。
+PDF / 打印所需中文字体已随包内置，不依赖系统字体。
 
 ## 导入格式
 
@@ -119,9 +136,10 @@ PDF / 打印所需中文字体已随包内置，不依赖系统字体。实测�
 
 ```
 ├─ .github/workflows/build.yml   # CI：质量门禁（lint+typecheck+test）→ 双平台构建 → tag 发 Release
-├─ electron-builder.yml          # 打包配置（nsis/portable + deb/tar.gz）
-├─ build/                        # 应用图标 + 打包钩子（麒麟沙箱修复）+ install.sh 一键安装
-├─ docs/                         # 使用手册 / 项目文件结构说明 / 系统介绍 PPT
+├─ electron-builder.yml          # 通用打包配置（Windows + Linux 基础项）
+├─ electron-builder.linux.yml    # Linux 专用：Electron 33（GLIBC 2.25）+ x64/ARM64
+├─ build/                        # 图标、沙箱钩子、install.sh、.run 自解压头与生成钩子
+├─ docs/                         # 使用手册 / 麒麟故障排查 / 项目结构 / 系统介绍 PPT
 ├─ resources/fonts/              # 打印模板内置中文字体
 ├─ scripts/                      # gen-icons（图标）/ build-ppt（重新生成介绍 PPT）
 ├─ src/
