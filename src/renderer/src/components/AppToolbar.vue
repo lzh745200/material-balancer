@@ -112,7 +112,10 @@ function baseName(p: string): string {
 
 async function onRecent(command: string): Promise<void> {
   if (command === '__clear__') {
-    for (const p of recents.value) await window.api.removeRecent(p).catch(() => undefined)
+    // 下拉列表会过滤掉当前打开的文件，清空必须按磁盘上的完整列表逐条移除，
+    // 否则当前文件那条会在下次展开时重新出现
+    const all = await window.api.listRecents().catch(() => [] as string[])
+    for (const p of all) await window.api.removeRecent(p).catch(() => undefined)
     recents.value = []
     return
   }

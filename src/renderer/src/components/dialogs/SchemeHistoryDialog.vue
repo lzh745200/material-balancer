@@ -71,7 +71,9 @@ function assignedCount(assignment: Record<string, string>): number {
 }
 
 function diffOf(assignment: Record<string, string>): number {
-  return computeStats(assignment, store.units, store.people.map((p) => p.id)).diff
+  // 与主面板统计口径一致：只统计参与分配的人员，被排除者按未分配计
+  const ids = store.people.filter((p) => p.active !== false).map((p) => p.id)
+  return computeStats(assignment, store.units, ids).diff
 }
 
 function switchTo(row: AllocationScheme): void {

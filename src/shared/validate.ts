@@ -22,12 +22,32 @@ const VALID_STRATEGIES: readonly Strategy[] = ['greedy', 'optimized', 'random', 
 const MAX_PEOPLE = 200
 const MAX_SCHEMES = 30
 
-export function validateProject(raw: unknown): ProjectFile | null {
-  if (typeof raw !== 'object' || raw === null) return null
+/** 校验结论：失败时给出可直接展示给用户的原因，而不是笼统的「格式不正确」 */
+export type ProjectValidationResult =
+  | { ok: true; project: ProjectFile }
+  | { ok: false; reason: string }
+
+/**
+ * 与 validateProject 同一套规则，但失败时返回可读原因。
+ * 打开文件 / 恢复草稿时使用，让用户知道该改什么（超限、缺字段等）。
+ */
+export function validateProjectDetailed(raw: unknown): ProjectValidationResult {
+  if (typeof raw !== 'object' || raw === null) {
+    return { ok: false, reason: '文件内容不是有效的项目对象' }
+  }
   const o = raw as Record<string, unknown>
-  if (!Array.isArray(o.materials) || !Array.isArray(o.people)) return null
-  if (o.materials.length > MAX_UNITS || o.people.length > MAX_PEOPLE) return null
-  if (Array.isArray(o.schemes) && o.schemes.length > MAX_SCHEMES) return null
+  if (!Array.isArray(o.materials) || !Array.isArray(o.people)) {
+    return { ok: false, reason: '项目文件缺少物资清单或人员名单' }
+  }
+  if (o.materials.length > MAX_UNITS) {
+    return { ok: false, reason: `物资条目超过上限（${MAX_UNITS} 种）` }
+  }
+  if (o.people.length > MAX_PEOPLE) {
+    return { ok: false, reason: `人员数量超过上限（${MAX_PEOPLE} 人）` }
+  }
+  if (Array.isArray(o.schemes) && o.schemes.length > MAX_SCHEMES) {
+    return { ok: false, reason: `方案数量超过上限（${MAX_SCHEMES} 个）` }
+  }
 
   const seenMaterialIds = new Set<string>()
   const materials = (o.materials as unknown[]).flatMap((m): MaterialLike[] => {
@@ -52,16 +72,23 @@ export function validateProject(raw: unknown): ProjectFile | null {
   })
 
   const validPersonIds = new Set(people.map((p) => p.id))
+  // 总件数上限：单项 quantity 已被钳制，但多项累加仍可能远超 MAX_UNITS。
+  // 载入后 units getter 只能截断展示、生成方案会直接抛错、统计与导出口径也会不一致，
+  // 因此这里按「超限直接拒绝」处理，让用户得到明确原因而不是一份被悄悄截断的项目。
+  const totalUnits = materials.reduce((acc, m) => acc + m.quantity, 0)
+  if (totalUnits > MAX_UNITS) {
+    return {
+      ok: false,
+      reason: `物资总件数（${totalUnits} 件）超过上限 ${MAX_UNITS} 件，请减少数量后重试`
+    }
+  }
   // 合法拆分件 id 集合：materiaId#k（k ≤ 数量），幽灵引用在载入时即剔除。
-  // 总件数预算 MAX_UNITS：运行时 units getter 本就在此上限截断，超出部分的引用一律视为无效，
-  // 同时防止畸形文件（超大 quantity × 多物资）在此处构建出海量集合耗尽内存。
+  // 总件数已在上面校验不超过 MAX_UNITS，这里构建集合不会耗尽内存。
   const validUnitIds = new Set<string>()
-  let unitBudget = MAX_UNITS
   for (const m of materials) {
-    for (let k = 1; k <= m.quantity && unitBudget > 0; k++, unitBudget--) {
+    for (let k = 1; k <= m.quantity; k++) {
       validUnitIds.add(`${m.id}#${k}`)
     }
-    if (unitBudget <= 0) break
   }
   const seenSchemeIds = new Set<string>()
   const schemes = Array.isArray(o.schemes)
@@ -112,15 +139,24 @@ export function validateProject(raw: unknown): ProjectFile | null {
       : null
 
   return {
-    version: 1,
-    title: typeof o.title === 'string' && o.title.trim() ? o.title : DEFAULT_TITLE,
-    remark: typeof o.remark === 'string' ? o.remark : '',
-    currency: typeof o.currency === 'string' && o.currency ? o.currency : '¥',
-    materials,
-    people,
-    schemes,
-    activeSchemeId
+    ok: true,
+    project: {
+      version: 1,
+      title: typeof o.title === 'string' && o.title.trim() ? o.title : DEFAULT_TITLE,
+      remark: typeof o.remark === 'string' ? o.remark : '',
+      currency: typeof o.currency === 'string' && o.currency ? o.currency : '¥',
+      materials,
+      people,
+      schemes,
+      activeSchemeId
+    }
   }
+}
+
+/** 兼容既有调用：只关心「是否有效」时使用，失败返回 null */
+export function validateProject(raw: unknown): ProjectFile | null {
+  const result = validateProjectDetailed(raw)
+  return result.ok ? result.project : null
 }
 
 interface MaterialLike {

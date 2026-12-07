@@ -24,9 +24,11 @@ fail() {
 }
 
 [ -r "$SELF" ] || fail "无法读取安装器文件：$SELF"
+command -v tar >/dev/null 2>&1 || fail "系统缺少 tar 命令"
+command -v awk >/dev/null 2>&1 || fail "系统缺少 awk 命令"
+command -v mktemp >/dev/null 2>&1 || fail "系统缺少 mktemp 命令"
 PAYLOAD_LINE="$(awk -v marker="$MARKER" '$0 == marker { print NR + 1; exit }' "$SELF")"
 [ -n "$PAYLOAD_LINE" ] || fail "安装器载荷标记缺失，文件可能下载不完整"
-command -v tar >/dev/null 2>&1 || fail "系统缺少 tar 命令"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/material-balancer-installer.XXXXXX")"
 tail -n +"$PAYLOAD_LINE" "$SELF" | tar -xzf - -C "$WORK" || fail "安装包解压失败"

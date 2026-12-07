@@ -283,6 +283,45 @@ describe('分配方案', () => {
     expect(store.materials[0].name).toBe('A')
   })
 
+  it('默认文件名清洗非法字符、控制字符与超长标题（回归：保存/导出对话框拿不到合法路径）', () => {
+    const store = useProjectStore()
+    // 外部文件带来的标题：含换行、制表符、Windows 非法字符、结尾点与超长
+    store.title = 'A/B:C*D?E"F<G>H|I\n换行\t制表.  ' + 'x'.repeat(200)
+    const name = store.defaultFileName
+    expect(name).not.toMatch(/[\\/:*?"<>|]/)
+    // eslint-disable-next-line no-control-regex
+    expect(name).not.toMatch(/[\u0000-\u001F]/)
+    expect(name.endsWith('.')).toBe(false)
+    expect(name.length).toBeLessThanOrEqual(60 + 1 + 10)
+    expect(name).toMatch(/^\S/)
+
+    // 清洗后为空时回落到默认标题
+    store.title = '///'
+    expect(store.defaultFileName.startsWith('物资分配领取表-')).toBe(true)
+  })
+
+  it('加载物资总件数超限的项目时抛出具名原因（回归：静默截断后无法生成方案）', () => {
+    const store = useProjectStore()
+    expect(() =>
+      store.loadProject(
+        {
+          version: 1,
+          materials: [
+            { id: 'm1', name: '甲', price: 1, quantity: 4000 },
+            { id: 'm2', name: '乙', price: 1, quantity: 4000 }
+          ],
+          people: [{ id: 'p1', name: '张三' }],
+          schemes: [],
+          activeSchemeId: null
+        },
+        null
+      )
+    ).toThrow(/物资总件数/)
+    // 校验失败不得污染现有状态
+    expect(store.materials).toHaveLength(0)
+    expect(store.dirty).toBe(false)
+  })
+
   it('加载畸形项目数据被归一化而不是崩溃（回归：assignment 为 null / title 缺失）', () => {
     const store = useProjectStore()
     store.loadProject(
@@ -443,9 +482,26 @@ describe('分配方案', () => {
     expect(store.stats!.diff).toBe(0)
     store.markSaved('C:/tmp/optimal.mproj')
     const history = store.past.length
-    store.reoptimizeCurrent()
+    // 返回值必须如实反映「没有改进」，界面据此给出准确提示
+    expect(store.reoptimizeCurrent()).toBe(false)
     expect(store.past).toHaveLength(history)
     expect(store.dirty).toBe(false)
+  })
+
+  it('重新优化有改进时返回 true 并写入历史', () => {
+    const store = useProjectStore()
+    store.addMaterial('贵重物', 90, 1)
+    store.addMaterial('小件', 1, 10)
+    store.addPerson('张三')
+    store.addPerson('李四')
+    store.generateAllocation('greedy')
+    // 手动把分配打乱，制造可优化空间
+    const [first, second] = store.units
+    store.moveUnit(first.unitId, store.people[0].id)
+    store.moveUnit(second.unitId, store.people[0].id)
+    const history = store.past.length
+    expect(store.reoptimizeCurrent()).toBe(true)
+    expect(store.past).toHaveLength(history + 1)
   })
 
   it('允许剩余模式：超人均的件留在未分配池', () => {

@@ -9,7 +9,7 @@ import {
   type ProjectFile,
   type SaveResult
 } from '@shared/types'
-import { validateProject } from '@shared/validate'
+import { validateProjectDetailed } from '@shared/validate'
 import {
   decodeBuffer,
   isExcelBuffer,
@@ -61,9 +61,9 @@ function backupExisting(file: string): void {
 async function readJsonProject(file: string): Promise<ProjectFile> {
   const buf = await readFileLimited(file)
   const data: unknown = JSON.parse(decodeBuffer(buf))
-  const project = validateProject(data)
-  if (!project) throw new Error('文件格式不正确：不是有效的物资分配项目文件')
-  return project
+  const result = validateProjectDetailed(data)
+  if (!result.ok) throw new Error(`文件格式不正确：${result.reason}`)
+  return result.project
 }
 
 /** 原子写实现见 atomic.ts（避免与 draft.ts 循环引用） */

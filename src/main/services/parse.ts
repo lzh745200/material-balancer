@@ -101,6 +101,18 @@ export function parseMaterialRows(rows: unknown[][]): ParseMaterialsResult {
   // 首行被当表头但没命中任何关键词时无法区分「表头」与「首条数据」，
   // 计入 skipped，保证行数守恒、不静默丢行
   if (startRow !== first && !keywordHeader) skipped++
+  // 表头有「数量」却没有「单价/价格」时，列探测会回退到默认位置，
+  // 数量列会被当成单价导入 —— 这类静默错值必须显式提醒用户核对
+  if (startRow !== first) {
+    const headerCells = (rows[first] as unknown[]).map((c) => String(c ?? '').trim())
+    const hasPriceHeader = headerCells.some(
+      (c) => HEADER_PRICE_STRICT.test(c) || HEADER_PRICE_LOOSE.test(c)
+    )
+    const hasQtyHeader = headerCells.some((c) => HEADER_QTY.test(c))
+    if (!hasPriceHeader && hasQtyHeader) {
+      warnings.push('未找到「单价/价格」列，已按默认列顺序解析，请核对单价是否正确')
+    }
+  }
 
   for (let i = startRow; i < rows.length; i++) {
     const row = rows[i]
@@ -132,9 +144,10 @@ export function parseMaterialsCsv(text: string): ParseMaterialsResult {
     skipEmptyLines: 'greedy'
   })
   const result = parseMaterialRows(parsed.data)
-  // PapaParse 的容错错误（引号不闭合等）不再静默吞掉
+  // PapaParse 的容错错误（引号不闭合等）不再静默吞掉；
+  // 与列探测产生的提示合并，避免互相覆盖导致提示丢失
   const messages = [...new Set(parsed.errors.map((e) => String(e.message ?? '')).filter(Boolean))]
-  if (messages.length) result.warnings = messages
+  if (messages.length) result.warnings = [...new Set([...result.warnings, ...messages])]
   return result
 }
 

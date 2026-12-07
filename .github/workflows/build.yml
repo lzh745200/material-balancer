@@ -72,6 +72,24 @@ jobs:
       - name: 打包 Windows 安装包
         run: npx electron-builder --win --x64 --publish never
 
+      # 产物门禁：文件名与版本资源必须和 package.json 一致，内置字体与 app.asar 必须随包
+      - name: 校验 Windows 安装包
+        shell: pwsh
+        run: |
+          $pkg = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          foreach ($f in @("dist\material-balancer-$pkg-win64-setup.exe", "dist\material-balancer-$pkg-win64-portable.exe")) {
+            if (-not (Test-Path -LiteralPath $f)) { throw "缺少产物：$f" }
+            $item = Get-Item -LiteralPath $f
+            $ver = $item.VersionInfo.ProductVersion
+            if (-not $ver) { throw "$f 缺少版本资源" }
+            if (-not $ver.StartsWith($pkg)) { throw "$f 版本资源 $ver 与 package.json $pkg 不一致" }
+            if ($item.Length -lt 20MB) { throw "$f 体积异常：$($item.Length) 字节" }
+            Write-Output "$($item.Name) $([math]::Round($item.Length / 1MB, 2)) MB ProductVersion=$ver"
+          }
+          foreach ($res in @('dist\win-unpacked\resources\app.asar', 'dist\win-unpacked\resources\fonts\NotoSansSC-Regular.otf')) {
+            if (-not (Test-Path -LiteralPath $res)) { throw "打包资源缺失：$res" }
+          }
+
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:

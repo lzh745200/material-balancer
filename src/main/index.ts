@@ -4,6 +4,7 @@ import * as path from 'path'
 import { pathToFileURL } from 'url'
 import { IPC } from '@shared/types'
 import { registerIpcHandlers } from './services/fileIO'
+import { generatePdf } from './services/pdf'
 import { buildAppMenu } from './menu'
 import { isAllowedRendererUrl } from './security'
 
@@ -29,8 +30,13 @@ if (process.platform === 'linux') {
     app.commandLine.appendSwitch('disable-setuid-sandbox')
     console.warn('[main] SUID 沙箱不可用，已自动降级为 no-sandbox 模式启动')
   }
-  // 老旧 GPU（部分麒麟 ARM 机型）白屏时的软件渲染逃生开关：MB_DISABLE_GPU=1
-  if (process.env.MB_DISABLE_GPU === '1') app.disableHardwareAcceleration()
+  // 老旧 GPU（部分麒麟 ARM 机型）白屏或 GPU 进程反复崩溃时的软件渲染逃生开关：MB_DISABLE_GPU=1
+  // 仅调 disableHardwareAcceleration 不够：Chromium 仍会拉起 GPU 进程，驱动异常时会直接
+  // "GPU process isn't usable. Goodbye." 退出，必须同时关闭 GPU 子进程
+  if (process.env.MB_DISABLE_GPU === '1') {
+    app.disableHardwareAcceleration()
+    app.commandLine.appendSwitch('disable-gpu')
+  }
 }
 
 /** 每个渲染窗口独立的「有未保存修改」标志，避免多窗口互相覆盖关窗保护状态 */
@@ -130,13 +136,14 @@ function createWindow(): BrowserWindow {
 // 界面操作通过窗口内工具栏与应用菜单（Ctrl+N/O/S/P）完成
 
 /**
- * 安装器运行时诊断：不创建窗口，只验证 Electron/GLIBC/资源是否可加载。
- * 输出固定前缀的 JSON，供 install.sh 与售后远程排查使用。
+ * 安装器运行时诊断：不创建可见窗口，只验证 Electron/GLIBC/资源是否可加载，
+ * 并真实跑一次 A4 PDF 渲染（字体注入 + printToPDF），输出固定前缀的 JSON，
+ * 供 install.sh 与售后远程排查使用。
  */
 function runSelfTest(): void {
   app
     .whenReady()
-    .then(() => {
+    .then(async () => {
       const report = process.report?.getReport()
       const header =
         report && 'header' in report
@@ -146,8 +153,28 @@ function runSelfTest(): void {
         ? path.join(process.resourcesPath, 'fonts')
         : path.join(app.getAppPath(), 'resources', 'fonts')
       const fontFile = path.join(fontDir, 'NotoSansSC-Regular.otf')
+      const fontPackaged = fs.existsSync(fontFile)
+
+      // PDF 渲染探测：只作为诊断信息，不参与 ok 判定 ——
+      // 打印链路异常不应阻止安装，用户仍可使用其余全部功能
+      let pdfOk = false
+      let pdfBytes = 0
+      try {
+        const pdf = await generatePdf(
+          '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' +
+            '<style>@page{size:A4;margin:14mm 12mm}body{font-family:\'NotoSansSC\',sans-serif}</style>' +
+            '<!--FONT_INJECT--><!--PDF_PAGE_OVERRIDE--></head>' +
+            '<body><h1>自检</h1><p>物资均衡分配工具 PDF 渲染自检</p></body></html>',
+          { pageNumbers: true }
+        )
+        pdfBytes = pdf.length
+        pdfOk = pdf.length > 1000
+      } catch (err) {
+        console.error('[self-test] PDF 渲染探测失败：', (err as Error).message)
+      }
+
       const info = {
-        ok: fs.existsSync(app.getAppPath()) && fs.existsSync(fontFile),
+        ok: fs.existsSync(app.getAppPath()) && fontPackaged,
         appVersion: app.getVersion(),
         electron: process.versions.electron,
         chromium: process.versions.chrome,
@@ -155,7 +182,9 @@ function runSelfTest(): void {
         arch: process.arch,
         glibc: header?.glibcVersionRuntime ?? null,
         sandboxHelperUsable: process.platform === 'linux' ? linuxSandboxHelperUsable : null,
-        fontPackaged: fs.existsSync(fontFile)
+        fontPackaged,
+        pdfOk,
+        pdfBytes
       }
       const line = `MATERIAL_BALANCER_SELF_TEST=${JSON.stringify(info)}`
       process.stdout.write(`${line}\n`, () => app.exit(info.ok ? 0 : 1))

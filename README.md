@@ -69,9 +69,9 @@ Node.js ≥ 22（CI 使用 22，见 `.nvmrc`）。
 
 正式安装包统一发布在 [GitHub Releases](https://github.com/lzh745200/material-balancer/releases/latest)：
 
-- Windows：`material-balancer-1.1.3-win64-setup.exe`、`...-win64-portable.exe`
+- Windows：`material-balancer-1.1.4-win64-setup.exe`、`...-win64-portable.exe`
 - Linux x64 / ARM64：
-  - `material-balancer-1.1.3-linux-<arch>-installer.run`：**推荐的一键安装器**
+  - `material-balancer-1.1.4-linux-<arch>-installer.run`：**推荐的一键安装器**
   - `...-linux-<arch>.tar.gz`：解压后运行 `install.sh`
   - `...-linux-<arch>.deb`：**仅限** `sudo apt install ./xxx.deb` 命令行安装
 
@@ -81,27 +81,30 @@ Node.js ≥ 22（CI 使用 22，见 `.nvmrc`）。
 
 > **根因说明**：双击 deb 报 `local variable 'deb' referenced before assignment`，来自麒麟自带的
 > `kylin-installer` 图形安装器，不是本应用脚本。任何第三方 deb 都可能触发；应用无法修改系统
-> 内部 Python 程序，因此 v1.1.3 提供完全不经过它的 `.run` 一键安装器。
+> 内部 Python 程序，因此 v1.1.3 起提供完全不经过它的 `.run` 一键安装器。
 
 ```bash
 # 1. 下载对应架构的 .run（x86_64 → linux-x64；ARM64 → linux-arm64）
 # 2. 普通用户安装（无需 root，安装到 ~/.local/opt/material-balancer）
-bash material-balancer-1.1.3-linux-arm64-installer.run
+bash material-balancer-1.1.4-linux-arm64-installer.run
 
 # 可选：系统级安装到 /opt/material-balancer（创建所有用户菜单）
-sudo bash material-balancer-1.1.3-linux-arm64-installer.run
+sudo bash material-balancer-1.1.4-linux-arm64-installer.run
 
 # 安装器会自动检查架构/GLIBC/依赖、实际启动自检、原子切换，并创建桌面与开始菜单图标
 ```
 
-**v1.1.3 安装链路修复**：
+**安装链路（v1.1.3 起，v1.1.4 加固）**：
 
-- `.run` 是单文件自解压安装器，只依赖 `bash/tar`，**完全不调用 `kylin-installer`**；
+- `.run` 是单文件自解压安装器，只依赖 `bash/tar/awk/mktemp`，**完全不调用 `kylin-installer`**；
 - Linux 构建固定 Electron 33.4.11，CI 扫描所有 ELF 文件，最高仅依赖 **GLIBC 2.25**，
   覆盖麒麟 V10 SP1（2.28）及更新版本；v1.1.2 使用 Electron 37，其 GLIBC 2.29 要求会导致
   部分 V10 SP1 启动失败；
 - 安装前检查架构、GLIBC 与缺失运行库；先暂存并运行 `--self-test`，通过后才原子替换；
 - 图形会话下真实启动自检，失败自动回滚；支持中文 `~/桌面` 与英文 `~/Desktop`；
+- **v1.1.4**：升级失败自动回滚到旧版本；全新安装失败会清理半成品目录，不留不可用残留；
+  卸载按「实际存在哪一份安装」判定作用域，未安装时明确提示而不是误报「卸载完成」；
+  自检新增真实 A4 PDF 渲染探测（`pdfOk`），字体/打印链路异常会给出提示但不阻塞安装；
 - 卸载：`bash ~/.local/opt/material-balancer/install.sh --uninstall`
   （系统安装用 `sudo bash /opt/material-balancer/install.sh --uninstall`）。
 
@@ -109,7 +112,7 @@ sudo bash material-balancer-1.1.3-linux-arm64-installer.run
 
 ```bash
 ~/.local/opt/material-balancer/material-balancer --self-test
-echo $?   # 0 且输出 MATERIAL_BALANCER_SELF_TEST={"ok":true,...}
+echo $?   # 0 且输出 MATERIAL_BALANCER_SELF_TEST={"ok":true,...,"pdfOk":true,...}
 ```
 
 完整根因、系统侧 deb 安装器修复方式、验收步骤见
@@ -119,7 +122,8 @@ echo $?   # 0 且输出 MATERIAL_BALANCER_SELF_TEST={"ok":true,...}
 
 - 系统级安装会把 `chrome-sandbox` 设为 root:root + 4755；用户级安装不保留 SUID，
   应用自动降级 no-sandbox，保证普通用户也能启动；
-- 如遇老旧 GPU 白屏，可用软件渲染：`MB_DISABLE_GPU=1 /opt/material-balancer/material-balancer`；
+- 如遇老旧 GPU 白屏或 GPU 进程反复崩溃，可用软件渲染：
+  `MB_DISABLE_GPU=1 /opt/material-balancer/material-balancer`（v1.1.4 起同时关闭 GPU 子进程）；
 - `deb` 仅供批量部署/命令行使用，切勿双击，否则会进入有缺陷的麒麟图形安装器。
 
 依赖库：`libgtk-3`、`libnss3`、`libxss1`、`libasound2` 等（麒麟 V10 桌面版一般自带）；
@@ -130,7 +134,8 @@ PDF / 打印所需中文字体已随包内置，不依赖系统字体。
 - **物资表**（CSV / xlsx）：列 `名称, 单价, 数量`，有表头或无表头均可，数量列可省略（默认 1）；
   单价列按「单价 / 价格 / 金额」优先级识别；全角数字、货币符号、千分位逗号自动处理。
 - **人员名单**（txt / CSV / xlsx）：每行一个姓名（xlsx 取第一列），`姓名 / Name` 等表头自动跳过。
-- **项目文件**：`.mproj`（JSON），载入时逐条校验，畸形数据自动剔除而不是崩溃。
+- **项目文件**：`.mproj`（JSON），载入时逐条校验，畸形数据自动剔除而不是崩溃；
+  人员 > 200、方案 > 30、物资条目或**总件数** > 5000 时直接拒绝并说明原因，不会静默截断。
 
 ## 项目结构
 
@@ -141,7 +146,7 @@ PDF / 打印所需中文字体已随包内置，不依赖系统字体。
 ├─ build/                        # 图标、沙箱钩子、install.sh、.run 自解压头与生成钩子
 ├─ docs/                         # 使用手册 / 麒麟故障排查 / 项目结构 / 系统介绍 PPT
 ├─ resources/fonts/              # 打印模板内置中文字体
-├─ scripts/                      # gen-icons（图标）/ build-ppt（重新生成介绍 PPT）
+├─ scripts/                      # gen-icons（图标）/ build-ppt（介绍 PPT）/ verify-linux-installer（Linux 产物验收）
 ├─ src/
 │  ├─ shared/                    # 数据模型 + IPC 通道 + 项目校验（主/渲染共享）
 │  ├─ main/                      # 主进程：窗口、菜单、文件IO、导入解析、草稿、最近文件、PDF/打印
@@ -153,7 +158,7 @@ PDF / 打印所需中文字体已随包内置，不依赖系统字体。
 │     ├─ components/             # 工具栏 / 三栏面板 / 人员卡片 / 未分配池 / 对话框
 │     ├─ print/                  # A4 打印模板构建
 │     └─ utils/                  # 格式化 / CSV 导出 / XLSX 导出 / id
-└─ tests/                        # Vitest：算法、导入解析、store、打印模板、组件冒烟
+└─ tests/                        # Vitest：算法、导入解析、store、打印模板、主进程 IPC/导出、组件冒烟、安装脚本（Linux）
 ```
 
 ## 算法说明

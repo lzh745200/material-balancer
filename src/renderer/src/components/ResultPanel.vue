@@ -132,10 +132,15 @@ function onGenerate(strategy: AutoStrategy): void {
 }
 
 function reoptimize(): void {
+  let improved: boolean
   try {
-    store.reoptimizeCurrent()
+    improved = store.reoptimizeCurrent()
   } catch (err) {
     ElMessage.error((err as Error).message)
+    return
+  }
+  if (!improved) {
+    ElMessage.info('当前方案已无法进一步优化（已是最优或受锁定件限制）')
     return
   }
   const stats = store.stats

@@ -7,7 +7,7 @@ import type {
   Unit
 } from '@shared/types'
 import { MAX_UNITS } from '@shared/types'
-import { validateProject, DEFAULT_TITLE } from '@shared/validate'
+import { validateProjectDetailed, DEFAULT_TITLE } from '@shared/validate'
 import {
   computeStats,
   distribute,
@@ -201,9 +201,23 @@ export const useProjectStore = defineStore('project', {
       return state.future.length > 0
     },
 
+    /**
+     * 默认文件名（不含扩展名）。标题可能来自外部文件：控制字符、换行、
+     * Windows 非法字符、结尾的点/空格与超长都会让保存/导出对话框拿不到合法路径，
+     * 因此统一清洗并截断，兜底回落到默认标题。
+     */
     defaultFileName(state): string {
-      const safe = state.title.replace(/[\\/:*?"<>|]/g, '') || DEFAULT_TITLE
-      return `${safe}-${formatDate()}`
+      const cleaned = state.title
+        // 控制字符（换行/制表符等）在文件名中非法，必须剔除
+        // eslint-disable-next-line no-control-regex
+        .replace(/[\u0000-\u001F\u007F]/g, ' ')
+        .replace(/[\\/:*?"<>|]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/[. ]+$/, '')
+        .slice(0, 60)
+        .replace(/[. ]+$/, '')
+      return `${cleaned || DEFAULT_TITLE}-${formatDate()}`
     }
   },
 
@@ -288,8 +302,9 @@ export const useProjectStore = defineStore('project', {
      * validateProject 归一化，畸形数据不会进入状态（引用 undefined 崩溃）。
      */
     loadProject(data: unknown, filePath: string | null): void {
-      const project = validateProject(data)
-      if (!project) throw new Error('项目数据无效')
+      const result = validateProjectDetailed(data)
+      if (!result.ok) throw new Error(result.reason)
+      const project = result.project
       this.title = project.title
       this.remark = project.remark
       this.currency = project.currency
@@ -547,19 +562,21 @@ export const useProjectStore = defineStore('project', {
     /**
      * 在当前方案上重新优化：保留锁定件的归属，
      * 其余件通过局部搜索继续缩小差距（不新建方案）。
+     * 返回是否真的发生了改进，供界面给出准确反馈。
      */
-    reoptimizeCurrent(): void {
+    reoptimizeCurrent(): boolean {
       const scheme = this.activeScheme
-      if (!scheme) return
+      if (!scheme) return false
       const ids = this.people.filter((p) => p.active !== false).map((p) => p.id)
       if (ids.length < 2) throw new Error('参与分配的人员不足 2 人，无法优化')
       const result = optimizeAssignment(scheme.assignment, this.units, ids, {
         maxPasses: this.optimizeMaxPasses,
         locked: new Set(scheme.lockedUnits ?? [])
       })
-      if (!result.improved) return
+      if (!result.improved) return false
       this.pushHistory()
       scheme.assignment = result.assignment
+      return true
     },
 
     /** 解锁当前方案的全部锁定件 */

@@ -27,15 +27,24 @@ SRC="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 
 BACKUP=""
 INSTALL_COMMITTED=0
+DEST_CREATED=0
 
 on_error() {
   local code=$?
+  # 防止回滚过程中的二次失败再次触发本 trap 造成递归
+  trap - ERR
   echo >&2
   echo "安装失败（退出码 $code，脚本第 $1 行）。" >&2
-  if [ "$INSTALL_COMMITTED" = "0" ] && [ -n "${DEST:-}" ] && [ -n "$BACKUP" ] && [ -e "$BACKUP" ]; then
-    echo "正在回滚到安装前版本……" >&2
-    rm -rf -- "$DEST" 2>/dev/null || true
-    mv -- "$BACKUP" "$DEST" 2>/dev/null || true
+  if [ "$INSTALL_COMMITTED" = "0" ]; then
+    if [ -n "${DEST:-}" ] && [ -n "$BACKUP" ] && [ -e "$BACKUP" ]; then
+      echo "正在回滚到安装前版本……" >&2
+      rm -rf -- "$DEST" 2>/dev/null || true
+      mv -- "$BACKUP" "$DEST" 2>/dev/null || true
+    elif [ "$DEST_CREATED" = "1" ] && [ -n "${DEST:-}" ] && [ "$DEST" != "/" ]; then
+      # 本次是全新安装且没有旧版本可回滚：清掉已切换的半成品，避免留下不可用的残留目录
+      echo "正在清理本次未完成的安装目录……" >&2
+      rm -rf -- "$DEST" 2>/dev/null || true
+    fi
   fi
   echo "请复制以上错误信息用于排查。" >&2
   exit "$code"
@@ -99,7 +108,9 @@ done
 }
 
 EUID_VALUE="${EUID:-$(id -u)}"
+SCOPE_AUTO=0
 if [ "$SCOPE" = "auto" ]; then
+  SCOPE_AUTO=1
   if [ "$EUID_VALUE" -eq 0 ]; then SCOPE="system"; else SCOPE="user"; fi
 fi
 
@@ -111,6 +122,26 @@ if [ "$EUID_VALUE" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "ro
   [ -n "$TARGET_HOME" ] || die "无法确定用户 $TARGET_USER 的主目录"
 fi
 [ -n "$TARGET_HOME" ] || die "无法确定当前用户主目录"
+
+# 卸载时按「实际存在哪一份安装」决定作用域：
+# sudo 卸载用户级安装（或系统级根本不存在）时，不能误删/漏删后还报「卸载完成」
+if [ "$MODE" = "uninstall" ] && [ "$SCOPE_AUTO" = "1" ] && [ -z "$PREFIX_OVERRIDE" ]; then
+  system_exists=0
+  user_exists=0
+  [ -e "/opt/material-balancer" ] && system_exists=1
+  [ -e "/opt/物资均衡分配工具" ] && system_exists=1
+  [ -e "$TARGET_HOME/.local/opt/material-balancer" ] && user_exists=1
+  [ -e "$TARGET_HOME/.local/opt/物资均衡分配工具" ] && user_exists=1
+  if [ "$system_exists" = "1" ]; then
+    SCOPE="system"
+  elif [ "$user_exists" = "1" ]; then
+    SCOPE="user"
+    [ "$EUID_VALUE" -ne 0 ] || die "检测到用户级安装（$TARGET_HOME/.local/opt），请去掉 sudo：bash $0 uninstall"
+  else
+    echo "未检测到已安装的程序（系统级 /opt 与用户级 ~/.local/opt 均不存在），无需卸载。"
+    exit 0
+  fi
+fi
 
 if [ -n "$PREFIX_OVERRIDE" ]; then
   SCOPE="custom"
@@ -194,12 +225,13 @@ do_uninstall() {
     fi
   fi
 
-  local d
+  local d removed=0
   for d in "${dirs[@]}"; do
     [ -n "$d" ] && [ "$d" != "/" ] || continue
     if [ -e "$d" ] || [ -L "$d" ]; then
       echo "移除 $d"
       rm -rf -- "$d"
+      removed=$((removed + 1))
     fi
   done
 
@@ -214,7 +246,11 @@ do_uninstall() {
     update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
   fi
 
-  echo "卸载完成。项目文件、草稿与最近记录均保留在用户目录中。"
+  if [ "$removed" = "0" ]; then
+    echo "未检测到可移除的安装目录（$DEST 不存在），快捷方式与命令入口已尝试清理。"
+  else
+    echo "卸载完成。项目文件、草稿与最近记录均保留在用户目录中。"
+  fi
   exit 0
 }
 
@@ -330,7 +366,12 @@ STAGE="$(mktemp -d "$PARENT/.${APP_ID}.install.XXXXXX")"
 STAGE_APP="$STAGE/app"
 
 cleanup_stage() {
-  [ -n "${STAGE:-}" ] && [ -d "$STAGE" ] && rm -rf -- "$STAGE"
+  # 退出清理失败（只读文件系统、权限不足等）绝不能把已经成功的安装改判为失败：
+  # 关掉 ERR trap 并吞掉清理错误，保留脚本原本的退出码
+  trap - ERR
+  if [ -n "${STAGE:-}" ] && [ -d "$STAGE" ]; then
+    rm -rf -- "$STAGE" 2>/dev/null || true
+  fi
 }
 trap 'cleanup_stage' EXIT
 
@@ -359,20 +400,29 @@ run_self_test() {
 
   local output=""
   local runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u "$TARGET_USER" 2>/dev/null || echo 0)}"
+  # 不存在的 XDG_RUNTIME_DIR 会让 Chromium 启动失败，进而误判应用不可用；
+  # 只有目录真实存在时才透传（用 ${arr[@]+...} 兼容 bash 4.2 的 set -u）
+  local runtime_env=()
+  [ -d "$runtime_dir" ] && runtime_env=(XDG_RUNTIME_DIR="$runtime_dir")
+
   if [ "$EUID_VALUE" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
     output="$(sudo -u "$TARGET_USER" env \
       HOME="$TARGET_HOME" \
       DISPLAY="${DISPLAY:-}" \
       XAUTHORITY="${XAUTHORITY:-$TARGET_HOME/.Xauthority}" \
       WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}" \
-      XDG_RUNTIME_DIR="$runtime_dir" \
+      ${runtime_env[@]+"${runtime_env[@]}"} \
       MB_DISABLE_GPU=1 \
       timeout 25 "$STAGE_APP/material-balancer" --self-test 2>&1 || true)"
-  else
+  fi
+
+  # sudo 不可用、被策略拒绝或目标用户无法访问显示时，退回当前身份再试一次，
+  # 避免「应用本身可用、仅仅因为切换身份失败」而中止安装
+  if ! printf '%s\n' "$output" | grep -q '^MATERIAL_BALANCER_SELF_TEST='; then
     output="$(env \
       HOME="$TARGET_HOME" \
       MB_DISABLE_GPU=1 \
-      XDG_RUNTIME_DIR="$runtime_dir" \
+      ${runtime_env[@]+"${runtime_env[@]}"} \
       timeout 25 "$STAGE_APP/material-balancer" --self-test 2>&1 || true)"
   fi
 
@@ -383,7 +433,15 @@ run_self_test() {
     echo "请将以上输出反馈给维护者；如为旧版麒麟，请先确认 GLIBC >= $MIN_GLIBC。" >&2
     exit 1
   fi
-  echo "启动自检通过：$(printf '%s\n' "$output" | sed -n 's/^MATERIAL_BALANCER_SELF_TEST=//p' | tail -n1)"
+  local self_test_line
+  self_test_line="$(printf '%s\n' "$output" | sed -n 's/^MATERIAL_BALANCER_SELF_TEST=//p' | tail -n1)"
+  echo "启动自检通过：$self_test_line"
+  # PDF 渲染只作诊断：失败不阻止安装，但要让用户知道导出 PDF 可能不可用
+  case "$self_test_line" in
+    *'"pdfOk":false'*)
+      echo "提示：PDF 渲染自检未通过，导出 PDF 可能不可用（其余功能不受影响）。" >&2
+      ;;
+  esac
 }
 
 run_self_test
@@ -391,12 +449,16 @@ run_self_test
 # 原子切换：先移走旧目录，失败则回滚
 if [ -e "$DEST" ] || [ -L "$DEST" ]; then
   BACKUP="$PARENT/.${APP_ID}.previous.$$"
+  # 同名残留（例如上次异常中断）会让 mv 把 DEST 挪进该目录，必须先清掉
+  rm -rf -- "$BACKUP"
   mv -- "$DEST" "$BACKUP"
 fi
 if ! mv -- "$STAGE_APP" "$DEST"; then
   if [ -n "$BACKUP" ] && [ -e "$BACKUP" ]; then mv -- "$BACKUP" "$DEST"; fi
   die "无法写入安装目录：$DEST"
 fi
+# 没有旧版本可回滚时标记「本次新建」，失败路径据此清理半成品
+[ -n "$BACKUP" ] || DEST_CREATED=1
 
 # 兼容从 v1.1.2 及更早的中文目录升级
 if [ "$SCOPE" = "system" ] && [ -d "/opt/物资均衡分配工具" ]; then
@@ -412,21 +474,23 @@ ln -sfn -- "$DEST/material-balancer" "$BIN_DIR/material-balancer"
 
 write_desktop_file() {
   local file="$1"
-  cat > "$file" <<EOF
-[Desktop Entry]
-Type=Application
-Version=1.0
-Name=$APP_NAME
-Name[zh_CN]=$APP_NAME
-Comment=将物资清单公平分配给人员并生成 A4 签字表格（完全离线）
-Exec="$DEST/material-balancer"
-TryExec=$DEST/material-balancer
-Icon=$DEST/resources/icon.png
-Terminal=false
-Categories=Office;Utility;
-StartupNotify=true
-StartupWMClass=material-balancer
-EOF
+  # 用 printf 逐行输出：安装路径含 $ 或反引号时，未引用的 heredoc 会把它当变量展开，
+  # 写出被截断的 Exec/Icon，快捷方式直接失效
+  {
+    printf '%s\n' '[Desktop Entry]'
+    printf '%s\n' 'Type=Application'
+    printf '%s\n' 'Version=1.0'
+    printf 'Name=%s\n' "$APP_NAME"
+    printf 'Name[zh_CN]=%s\n' "$APP_NAME"
+    printf '%s\n' 'Comment=将物资清单公平分配给人员并生成 A4 签字表格（完全离线）'
+    printf 'Exec="%s/material-balancer"\n' "$DEST"
+    printf 'TryExec=%s/material-balancer\n' "$DEST"
+    printf 'Icon=%s/resources/icon.png\n' "$DEST"
+    printf '%s\n' 'Terminal=false'
+    printf '%s\n' 'Categories=Office;Utility;'
+    printf '%s\n' 'StartupNotify=true'
+    printf '%s\n' 'StartupWMClass=material-balancer'
+  } > "$file"
 }
 
 install_shortcuts() {

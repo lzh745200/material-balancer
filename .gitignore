@@ -7,3 +7,7 @@ dist/
 .vscode/
 .idea/
 *.tsbuildinfo
+
+# 会话工具生成的计划/临时目录
+.zcode/
+.workbuddy/

@@ -74,6 +74,11 @@ for tarball in dist/*linux-*.tar.gz; do
       printf '%s\n' "$self_test"
       printf '%s\n' "$self_test" | grep -q '^MATERIAL_BALANCER_SELF_TEST=' ||
         fail "打包应用启动自检失败"
+      # 真实 A4 PDF 渲染（含内置中文字体注入）必须成功
+      printf '%s\n' "$self_test" | grep -q '"pdfOk":true' ||
+        fail "打包应用 PDF 渲染自检未通过"
+      printf '%s\n' "$self_test" | grep -q '"fontPackaged":true' ||
+        fail "打包产物缺少内置中文字体"
     else
       echo "未安装 xvfb-run，跳过 GUI 启动自检"
     fi
@@ -81,6 +86,37 @@ for tarball in dist/*linux-*.tar.gz; do
 
   bash "$case_dir/prefix/install.sh" --uninstall --prefix "$case_dir/prefix" --no-desktop
   [ ! -e "$case_dir/prefix" ] || fail "卸载后安装目录仍存在"
+
+  # 失败回滚：包内放一个名为 bin 的普通文件，切换完成后 mkdir "$DEST/bin" 必然失败
+  echo "== 检查失败回滚（Linux $arch）=="
+  rollback_pkg="$case_dir/rollback-pkg"
+  mkdir -p "$rollback_pkg"
+  cp -a "$app_src/." "$rollback_pkg/"
+  printf 'not-a-directory' > "$rollback_pkg/bin"
+
+  if HOME="$case_dir/home" bash "$rollback_pkg/install.sh" \
+    --prefix "$case_dir/rb-fresh" --no-desktop --skip-runtime-check >"$case_dir/rb1.log" 2>&1; then
+    fail "注入失败后安装仍返回成功"
+  fi
+  [ ! -e "$case_dir/rb-fresh" ] || fail "全新安装失败后残留了半成品目录"
+  grep -q '安装失败' "$case_dir/rb1.log" || fail "失败时未输出可诊断的错误信息"
+
+  HOME="$case_dir/home" bash "$app_src/install.sh" \
+    --prefix "$case_dir/rb-upgrade" --no-desktop --skip-runtime-check >/dev/null
+  printf 'old-version' > "$case_dir/rb-upgrade/marker.txt"
+  if HOME="$case_dir/home" bash "$rollback_pkg/install.sh" \
+    --prefix "$case_dir/rb-upgrade" --no-desktop --skip-runtime-check >"$case_dir/rb2.log" 2>&1; then
+    fail "升级注入失败后仍返回成功"
+  fi
+  [ -f "$case_dir/rb-upgrade/marker.txt" ] || fail "升级失败后旧版本未被回滚"
+  grep -q '回滚到安装前版本' "$case_dir/rb2.log" || fail "升级失败时未提示回滚"
+
+  # 未安装时卸载必须明确提示并以 0 退出（不触碰系统目录）
+  if [ ! -e /opt/material-balancer ] && [ ! -e /opt/物资均衡分配工具 ]; then
+    HOME="$case_dir/home" bash "$app_src/install.sh" uninstall --no-desktop --skip-runtime-check \
+      >"$case_dir/none.log" 2>&1 || fail "未安装时卸载返回了非 0 退出码"
+    grep -q '未检测到已安装的程序' "$case_dir/none.log" || fail "未安装时卸载未给出明确提示"
+  fi
 
   run_file="${tarball%.tar.gz}-installer.run"
   [ -f "$run_file" ] || fail "缺少自解压安装器：$run_file"

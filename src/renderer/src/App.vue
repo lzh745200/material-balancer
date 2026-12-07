@@ -115,7 +115,9 @@ onMounted(async () => {
       try {
         store.loadProject(parsed as never, null)
       } catch (err) {
-        ElMessage.warning(`草稿恢复失败：${(err as Error).message || '数据无效'}`)
+        // 草稿已无法通过校验：必须清掉，否则每次启动都会重复弹恢复提示
+        ElMessage.warning(`草稿恢复失败：${(err as Error).message || '数据无效'}，已清理该草稿`)
+        await window.api.saveDraft('').catch(() => undefined)
         return
       }
       store.dirty = true

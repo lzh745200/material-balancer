@@ -15,7 +15,7 @@ import {
   parsePeople,
   parsePeopleXlsx
 } from '../src/main/services/parse'
-import { validateProject } from '../src/shared/validate'
+import { validateProject, validateProjectDetailed } from '../src/shared/validate'
 import { MAX_UNITS } from '../src/shared/types'
 import { buildTemplateWorkbook } from '../src/main/services/template'
 import { atomicWriteFileSync } from '../src/main/services/atomic'
@@ -90,6 +90,23 @@ describe('parseMaterialsCsv', () => {
   it('数量列带单位时提取前导整数（回归："10箱"被静默当作 1 件）', () => {
     const { materials } = parseMaterialsCsv('名称,单价,数量\n矿泉水,2,10箱\n签字笔,3,5个\n本子,4,abc')
     expect(materials.map((m) => m.quantity)).toEqual([10, 5, 1])
+  })
+
+  it('表头只有数量没有单价列时给出警告（回归：数量列被当成单价静默导入）', () => {
+    const { warnings } = parseMaterialsCsv('名称,数量\n本子,10')
+    expect(warnings.join('|')).toContain('未找到「单价/价格」列')
+  })
+
+  it('正常表头不产生列探测警告', () => {
+    const { warnings } = parseMaterialsCsv('名称,单价,数量\n本子,5,10')
+    expect(warnings).toEqual([])
+  })
+
+  it('解析器错误与列探测警告同时保留，不互相覆盖', () => {
+    // 引号未闭合（解析器错误）+ 表头缺单价列（列探测警告）
+    const { warnings } = parseMaterialsCsv('名称,数量\n"未闭合,10')
+    expect(warnings.length).toBeGreaterThanOrEqual(2)
+    expect(warnings.join('|')).toContain('未找到「单价/价格」列')
   })
 })
 
@@ -272,6 +289,53 @@ describe('validateProject 项目校验', () => {
     expect(project!.materials[0].quantity).toBe(MAX_UNITS)
     // 钳制后 m1#1 仍是合法件，assignment 保留
     expect(project!.schemes[0].assignment).toEqual({ 'm1#1': 'p1' })
+  })
+
+  it('多项物资累加超过总件数上限时拒绝整个项目（回归：载入后静默截断、无法生成方案）', () => {
+    const project = validateProject({
+      materials: [
+        { id: 'm1', name: '甲', price: 1, quantity: 4000 },
+        { id: 'm2', name: '乙', price: 1, quantity: 4000 }
+      ],
+      people: [{ id: 'p1', name: '张三' }],
+      schemes: [],
+      activeSchemeId: null
+    })
+    expect(project).toBeNull()
+    // 刚好等于上限仍可通过
+    expect(
+      validateProject({
+        materials: [
+          { id: 'm1', name: '甲', price: 1, quantity: 2500 },
+          { id: 'm2', name: '乙', price: 1, quantity: 2500 }
+        ],
+        people: [{ id: 'p1', name: '张三' }],
+        schemes: [],
+        activeSchemeId: null
+      })
+    ).not.toBeNull()
+  })
+
+  it('validateProjectDetailed 给出可展示的失败原因', () => {
+    expect(validateProjectDetailed(null)).toEqual({
+      ok: false,
+      reason: '文件内容不是有效的项目对象'
+    })
+    expect(validateProjectDetailed({ materials: [] })).toEqual({
+      ok: false,
+      reason: '项目文件缺少物资清单或人员名单'
+    })
+    // 单项 quantity 会被钳制到 MAX_UNITS，因此必须多项累加才会超限
+    const overLimit = validateProjectDetailed({
+      materials: [
+        { id: 'm1', name: '甲', price: 1, quantity: 3000 },
+        { id: 'm2', name: '乙', price: 1, quantity: 3000 }
+      ],
+      people: [],
+      schemes: []
+    })
+    expect(overLimit.ok).toBe(false)
+    expect(overLimit.ok === false && overLimit.reason).toContain('物资总件数')
   })
 
   it('人员和方案超过应用上限时拒绝整个项目，而不是静默截断数据', () => {

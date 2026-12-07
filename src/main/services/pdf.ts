@@ -1,5 +1,4 @@
 import { app, BrowserWindow } from 'electron'
-import { randomUUID } from 'crypto'
 import { pathToFileURL } from 'url'
 import * as fs from 'fs'
 import * as path from 'path'
@@ -10,6 +9,17 @@ import * as path from 'path'
  */
 
 const PRINT_FONT_CANDIDATES = ['NotoSansSC-Regular.otf', 'NotoSansSC-Regular.ttf']
+
+/**
+ * 打印页专用内存会话。
+ * 注意：不能每次导出都用随机 partition —— Electron 会按 partition 名长期持有
+ * 对应的 BrowserContext，导出次数多了会持续占用内存；共用一个固定分区即可，
+ * 并发导出之间互不干扰（每个窗口加载各自的临时文件）。
+ */
+const PRINT_PARTITION = 'mb-print'
+const PRINT_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; font-src file:; img-src data:; base-uri 'none'; form-action 'none'"
+let printPolicyInstalled = false
 
 /** 内置中文字体的 @font-face 注入片段；未随包携带字体时返回空串（走系统字体回退） */
 export function fontFaceStyle(): string {
@@ -43,8 +53,8 @@ async function renderToHiddenWindow(html: string): Promise<RenderedPrint> {
   const win = new BrowserWindow({
     show: false,
     webPreferences: {
-      // 独立内存会话：打印页的 CSP 不污染主窗口，且并发导出互不干扰
-      partition: `mb-print-${randomUUID()}`,
+      // 独立内存会话：打印页的 CSP 不污染主窗口
+      partition: PRINT_PARTITION,
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -60,31 +70,51 @@ async function renderToHiddenWindow(html: string): Promise<RenderedPrint> {
   }
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
-  win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
-    callback({
-      responseHeaders: {
-        ...details.responseHeaders,
-        'Content-Security-Policy': [
-          "default-src 'none'; style-src 'unsafe-inline'; font-src file:; img-src data:; base-uri 'none'; form-action 'none'"
-        ]
-      }
+  // 同一分区只需安装一次响应头策略，重复注册会叠加监听
+  if (!printPolicyInstalled) {
+    printPolicyInstalled = true
+    win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
+      callback({
+        responseHeaders: {
+          ...details.responseHeaders,
+          'Content-Security-Policy': [PRINT_CSP]
+        }
+      })
     })
-  })
+  }
   try {
-    await fs.promises.writeFile(tmp, html.replace('<!--FONT_INJECT-->', fontFaceStyle()), 'utf-8')
+    // 用函数形式替换：安装路径含 $&、$' 等序列时，字符串替换会被当成特殊占位符解释，
+    // 导致 @font-face 的 url 被截断、PDF 中文回退或样式错乱
+    await fs.promises.writeFile(
+      tmp,
+      html.replace('<!--FONT_INJECT-->', () => fontFaceStyle()),
+      'utf-8'
+    )
     await win.loadFile(tmp)
   } catch (err) {
     cleanup()
     throw err
   }
-  // 等待字体加载完成，替代固定延时；加超时兜底，损坏字体不会让导出永久挂起
+  // 等待字体加载完成，替代固定延时；加超时兜底，损坏字体不会让导出永久挂起。
+  // document.fonts.ready 只反映「当前正在加载」的字体：排版尚未发生时它会立刻 resolve，
+  // 慢磁盘（麒麟 ARM 常见）上 8MB 中文字体可能还没开始加载就被打印出去，
+  // 因此先显式 load() 触发并等待，再等 ready，最后才渲染。
   let timeout: ReturnType<typeof setTimeout> | null = null
   await Promise.race([
     win.webContents
-      .executeJavaScript('document.fonts ? document.fonts.ready.then(() => true) : true')
+      .executeJavaScript(
+        `(() => {
+          if (!document.fonts || !document.fonts.load) return true
+          return document.fonts
+            .load("16px 'NotoSansSC'")
+            .then(() => document.fonts.ready)
+            .then(() => true)
+            .catch(() => true)
+        })()`
+      )
       .catch(() => undefined),
     new Promise<void>((resolve) => {
-      timeout = setTimeout(resolve, 3000)
+      timeout = setTimeout(resolve, 5000)
     })
   ])
   if (timeout) clearTimeout(timeout)
@@ -102,7 +132,7 @@ export async function generatePdf(
   const override =
     options.pageNumbers === true ? '<style>@page { margin: 0; }</style>' : ''
   const { win, cleanup } = await renderToHiddenWindow(
-    html.replace('<!--PDF_PAGE_OVERRIDE-->', override)
+    html.replace('<!--PDF_PAGE_OVERRIDE-->', () => override)
   )
   try {
     if (options.pageNumbers === true) {

@@ -1,5 +1,6 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { ImportMaterialsResult, ImportPeopleResult } from '@shared/types'
+import { MAX_UNITS } from '@shared/types'
 import { useProjectStore } from '@/stores/project'
 import { useGenerate } from '@/composables/useGenerate'
 import { buildPersonRows } from '@/print/rows'
@@ -153,7 +154,7 @@ export function useProjectActions() {
       0
     )
     if (store.wouldExceedUnitLimit(addUnits)) {
-      ElMessage.error(`导入后物资总件数将超过上限（5000），请精简后再导入。`)
+      ElMessage.error(`导入后物资总件数将超过上限（${MAX_UNITS}），请精简后再导入。`)
       return
     }
     try {
@@ -366,22 +367,39 @@ export function useProjectActions() {
     ElMessage.success(`CSV 已保存到：${res.path}`)
   }
 
+  /**
+   * 统一兜底：IPC 被拒绝 / 对话框异常等会以 Promise rejection 形式返回，
+   * 若不捕获就是「点了没反应也不报错」。这里统一转成可见的错误提示。
+   */
+  function guard<A extends unknown[]>(
+    fn: (...args: A) => Promise<void>,
+    label: string
+  ): (...args: A) => Promise<void> {
+    return async (...args: A): Promise<void> => {
+      try {
+        await fn(...args)
+      } catch (err) {
+        ElMessage.error(`${label}失败：${(err as Error).message || '未知错误'}`)
+      }
+    }
+  }
+
   return {
     generate,
-    onNew,
-    onOpen,
-    onOpenByPath,
-    onSave,
-    onSaveAs,
-    onImportMaterials,
-    onImportMaterialsByPath,
-    onImportPeople,
-    onImportPeopleByPath,
-    onExportPdf,
-    onExportXlsx,
-    onDownloadTemplate,
-    onPrint,
-    onExportCsv
+    onNew: guard(onNew, '新建项目'),
+    onOpen: guard(onOpen, '打开项目'),
+    onOpenByPath: guard(onOpenByPath, '打开项目'),
+    onSave: guard(onSave, '保存项目'),
+    onSaveAs: guard(onSaveAs, '保存项目'),
+    onImportMaterials: guard(onImportMaterials, '导入物资'),
+    onImportMaterialsByPath: guard(onImportMaterialsByPath, '导入物资'),
+    onImportPeople: guard(onImportPeople, '导入人员'),
+    onImportPeopleByPath: guard(onImportPeopleByPath, '导入人员'),
+    onExportPdf: guard(onExportPdf, '导出 PDF'),
+    onExportXlsx: guard(onExportXlsx, '导出 Excel'),
+    onDownloadTemplate: guard(onDownloadTemplate, '下载模板'),
+    onPrint: guard(onPrint, '打印'),
+    onExportCsv: guard(onExportCsv, '导出 CSV')
   }
 }
 
