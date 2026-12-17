@@ -73,7 +73,7 @@ Node.js ≥ 22（CI 使用 22，见 `.nvmrc`）。
 - Linux x64 / ARM64：
   - `material-balancer-1.1.5-linux-<arch>-installer.run`：**推荐的一键安装器**
   - `...-linux-<arch>.tar.gz`：解压后运行 `install.sh`
-  - `...-linux-<arch>.deb`：**仅限** `sudo apt install ./xxx.deb` 命令行安装
+  - `...-linux-<arch>.deb`：**仅限** `sudo apt install ./xxx.deb` 命令行安装（x64 机器的 deb 文件名后缀为 `amd64`，ARM64 为 `arm64`）
 
 研发测试构建由 GitHub Actions 自动执行（lint → typecheck → 测试 → 双平台打包 → 安装器验收），tag 推送后才创建正式 Release。
 
