@@ -1,12 +1,25 @@
 import type { AllocationScheme, Person, ProjectFile, Strategy } from './types'
-import { MAX_UNITS } from './types'
+import {
+  MAX_CURRENCY,
+  MAX_MATERIAL_NAME,
+  MAX_PEOPLE,
+  MAX_PERSON_NAME,
+  MAX_PRICE,
+  MAX_REMARK,
+  MAX_SCHEMES,
+  MAX_TITLE,
+  MAX_UNITS
+} from './types'
+import { clipText, normalizeName, round2 } from './util'
 
 /**
  * 项目文件运行时校验与归一化（纯函数，主进程与渲染层共用）。
  * 打开外部文件 / 旧版本 / 手工编辑的草稿时防御性处理：
- * - 字段缺失给默认值
+ * - 字段缺失给默认值，文本去首尾空白并限制长度
  * - 非法物资 / 人员 / 方案剔除（而不是让渲染层崩在 undefined 上）
+ * - 人员按姓名去重（与 store「同名人员会被拦截」的不变量保持一致）
  * - assignment 逐条校验，null 与指向不存在人员的值一律剔除
+ * - poolUnits 与 assignment 互补，幽灵引用剔除
  */
 
 export const DEFAULT_TITLE = '物资分配领取表'
@@ -19,8 +32,9 @@ export function quantityUnits(quantity: unknown): number {
 }
 
 const VALID_STRATEGIES: readonly Strategy[] = ['greedy', 'optimized', 'random', 'manual']
-const MAX_PEOPLE = 200
-const MAX_SCHEMES = 30
+/** 货币符号里不应出现控制字符（换行/制表符会破坏打印表头） */
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001F\u007F]/g
 
 /** 校验结论：失败时给出可直接展示给用户的原因，而不是笼统的「格式不正确」 */
 export type ProjectValidationResult =
@@ -55,20 +69,26 @@ export function validateProjectDetailed(raw: unknown): ProjectValidationResult {
     const x = m as Record<string, unknown>
     if (typeof x.id !== 'string' || !x.id) return []
     if (seenMaterialIds.has(x.id)) return []
-    if (typeof x.name !== 'string' || !x.name.trim()) return []
-    const price = Number(x.price)
-    if (!Number.isFinite(price) || price <= 0) return []
+    const name = typeof x.name === 'string' ? clipText(normalizeName(x.name), MAX_MATERIAL_NAME) : ''
+    if (!name) return []
+    // 与 store / 导入解析保持同一口径：两位小数、有限、正数且不超过上限
+    const price = round2(Number(x.price))
+    if (!Number.isFinite(price) || price <= 0 || price > MAX_PRICE) return []
     seenMaterialIds.add(x.id)
-    return [{ id: x.id, name: x.name, price, quantity: quantityUnits(x.quantity) }]
+    return [{ id: x.id, name, price, quantity: quantityUnits(x.quantity) }]
   })
   const seenPersonIds = new Set<string>()
+  const seenPersonNames = new Set<string>()
   const people = (o.people as unknown[]).flatMap((p): Person[] => {
     if (typeof p !== 'object' || p === null) return []
     const x = p as Record<string, unknown>
-    if (typeof x.id !== 'string' || !x.id || typeof x.name !== 'string' || !x.name.trim()) return []
-    if (seenPersonIds.has(x.id)) return []
+    if (typeof x.id !== 'string' || !x.id || seenPersonIds.has(x.id)) return []
+    const name = typeof x.name === 'string' ? clipText(normalizeName(x.name), MAX_PERSON_NAME) : ''
+    // 同名人员会让签字表无法区分，store 也会拒绝重名：载入时保留首个
+    if (!name || seenPersonNames.has(name)) return []
     seenPersonIds.add(x.id)
-    return [{ id: x.id, name: x.name, active: x.active !== false }]
+    seenPersonNames.add(name)
+    return [{ id: x.id, name, active: x.active !== false }]
   })
 
   const validPersonIds = new Set(people.map((p) => p.id))
@@ -117,16 +137,28 @@ export function validateProjectDetailed(raw: unknown): ProjectValidationResult {
                 )
               ]
             : []
+        // poolUnits 的关键语义是「字段存在（哪怕是空数组）」= 新格式方案；
+        // 字段缺省 = 旧版方案，失效判定需保守回退。因此合法空数组必须保留为 []。
+        let poolUnits: string[] | undefined
+        if (Array.isArray(x.poolUnits) && x.poolUnits.length <= MAX_UNITS) {
+          const poolSet = new Set<string>()
+          for (const u of x.poolUnits as unknown[]) {
+            if (typeof u === 'string' && validUnitIds.has(u) && !assignment[u]) poolSet.add(u)
+          }
+          poolUnits = [...poolSet]
+        }
+        const schemeName = typeof x.name === 'string' ? clipText(x.name.trim(), MAX_TITLE) : ''
         seenSchemeIds.add(x.id)
         return [
           {
             id: x.id,
-            name: typeof x.name === 'string' && x.name.trim() ? x.name : '未命名方案',
+            name: schemeName || '未命名方案',
             createdAt: typeof x.createdAt === 'string' ? x.createdAt : new Date(0).toISOString(),
             strategy: VALID_STRATEGIES.includes(x.strategy as Strategy)
               ? (x.strategy as Strategy)
               : 'manual',
             assignment,
+            ...(poolUnits !== undefined ? { poolUnits } : {}),
             ...(lockedUnits.length ? { lockedUnits } : {})
           }
         ]
@@ -138,13 +170,20 @@ export function validateProjectDetailed(raw: unknown): ProjectValidationResult {
       ? o.activeSchemeId
       : null
 
+  const title = typeof o.title === 'string' ? clipText(o.title.trim(), MAX_TITLE) : ''
+  const issuer = typeof o.issuer === 'string' ? clipText(o.issuer.trim(), MAX_TITLE) : ''
+  const currencyRaw =
+    typeof o.currency === 'string' ? o.currency.replace(CONTROL_CHARS, '').trim() : ''
+  const currency = clipText(currencyRaw, MAX_CURRENCY)
+
   return {
     ok: true,
     project: {
       version: 1,
-      title: typeof o.title === 'string' && o.title.trim() ? o.title : DEFAULT_TITLE,
-      remark: typeof o.remark === 'string' ? o.remark : '',
-      currency: typeof o.currency === 'string' && o.currency ? o.currency : '¥',
+      title: title || DEFAULT_TITLE,
+      issuer,
+      remark: typeof o.remark === 'string' ? clipText(o.remark, MAX_REMARK) : '',
+      currency: currency || '¥',
       materials,
       people,
       schemes,

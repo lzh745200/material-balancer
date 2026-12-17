@@ -25,6 +25,9 @@ export function useGenerate(): {
         `方案已生成：最大差值 ${formatMoney(stats.diff, store.currency)}（平均 ${formatMoney(stats.avg, store.currency)}）`
       )
     }
+    if (store.unassignedCount > 0) {
+      ElMessage.info(`${store.unassignedCount} 件物资留在未分配池，可拖拽给人员或继续保留`)
+    }
     // 超差详情由结果面板的常驻 alert 呈现，这里只提醒一次，不再弹模态框
     if (store.overDiffWarning) {
       ElMessage.warning('价值差仍超过平均价值的 10%，可能存在单件价值过高的物资，建议手动微调。')

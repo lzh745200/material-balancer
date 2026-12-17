@@ -72,7 +72,10 @@ function createWindow(): BrowserWindow {
     backgroundColor: '#f5f7fa',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
-      sandbox: true
+      // 显式声明隔离项：主窗口只加载本地页面、通过 preload 暴露的 window.api 访问主进程
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false
     }
   })
   const contentsId = win.webContents.id
@@ -162,9 +165,9 @@ function runSelfTest(): void {
       try {
         const pdf = await generatePdf(
           '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' +
-            '<style>@page{size:A4;margin:14mm 12mm}body{font-family:\'NotoSansSC\',sans-serif}</style>' +
+            '<style>@page{size:A4 landscape;margin:10mm 12mm}body{font-family:\'NotoSansSC\',sans-serif}</style>' +
             '<!--FONT_INJECT--><!--PDF_PAGE_OVERRIDE--></head>' +
-            '<body><h1>自检</h1><p>物资均衡分配工具 PDF 渲染自检</p></body></html>',
+            '<body><h1>自检</h1><p>物资均衡分配工具 PDF 渲染自检（A4 横向）</p></body></html>',
           { pageNumbers: true }
         )
         pdfBytes = pdf.length

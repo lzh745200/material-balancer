@@ -6,8 +6,19 @@ import type {
   ProjectFile,
   Unit
 } from '@shared/types'
-import { MAX_UNITS } from '@shared/types'
+import {
+  MAX_CURRENCY,
+  MAX_MATERIAL_NAME,
+  MAX_PEOPLE,
+  MAX_PERSON_NAME,
+  MAX_PRICE,
+  MAX_REMARK,
+  MAX_SCHEMES,
+  MAX_TITLE,
+  MAX_UNITS
+} from '@shared/types'
 import { validateProjectDetailed, DEFAULT_TITLE } from '@shared/validate'
+import { clipText, normalizeName, round2 } from '@shared/util'
 import {
   computeStats,
   distribute,
@@ -18,16 +29,17 @@ import {
   type GlobalStats
 } from '@/algorithms'
 import { uid } from '@/utils/id'
-import { formatDate, round2 } from '@/utils/format'
+import { formatDate } from '@/utils/format'
 
 // 供既有组件从 store 模块导入默认标题
 export { DEFAULT_TITLE }
 
 const HISTORY_LIMIT = 50
-const SCHEME_LIMIT = 30
+const SCHEME_LIMIT = MAX_SCHEMES
 
 interface Snapshot {
   title: string
+  issuer: string
   remark: string
   currency: string
   materials: Material[]
@@ -39,6 +51,7 @@ interface Snapshot {
 function emptySnapshot(): Snapshot {
   return {
     title: DEFAULT_TITLE,
+    issuer: '',
     remark: '',
     currency: '¥',
     materials: [],
@@ -139,7 +152,9 @@ export const useProjectStore = defineStore('project', {
     },
 
     stats(state): GlobalStats | null {
-      if (!state.schemes.length || !state.people.length) return null
+      // 必须存在「当前方案」：方案列表非空但 activeSchemeId 悬空（外部文件）时
+      // 不能拿空 assignment 算出一排全 0 的统计误导用户
+      if (!this.activeScheme || !state.people.length) return null
       // 只统计参与分配的人员：被排除者按 0 计会虚高最大差值
       const ids = state.people.filter((p) => p.active !== false).map((p) => p.id)
       if (!ids.length) return null
@@ -158,23 +173,39 @@ export const useProjectStore = defineStore('project', {
     },
 
     /**
-     * 方案是否已失效：
-     * 1) 引用了不存在的件或人员（删物资 / 删人 / 数量减少）；
-     * 2) 没有覆盖全部现有件（数量调大后新件未进入方案）。
-     * 任一情况都会导致统计与打印与实际库存不一致。
+     * 方案是否已与当前物资清单不一致：
+     * 1) assignment 引用了不存在的件或人员（删物资 / 删人 / 数量减少）；
+     * 2) poolUnits 引用了不存在的件（池里的件被删除）；
+     * 3) 存在既不在 assignment 也不在 poolUnits 的件（数量调大 / 新增物资）。
+     * 「允许剩余」模式有意留在池中的件已记录在 poolUnits，不会误判失效；
+     * 旧版方案没有 poolUnits 字段，保守地按「任何未分配件都视为失效」处理。
      */
     isStale(state): boolean {
       const scheme = this.activeScheme
       if (!scheme) return false
       const map = this.unitMap
       const personIds = new Set(state.people.map((p) => p.id))
-      for (const u of this.units) {
-        const owner = scheme.assignment[u.unitId]
-        if (!owner || !personIds.has(owner)) return true
+      const assignment = scheme.assignment
+      for (const [unitId, personId] of Object.entries(assignment)) {
+        if (!map.has(unitId) || !personIds.has(personId)) return true
       }
-      return Object.entries(scheme.assignment).some(
-        ([unitId, personId]) => !map.has(unitId) || !personIds.has(personId)
-      )
+      const pool = scheme.poolUnits
+      if (pool === undefined) {
+        // 旧版方案：没有池记录，任何未分配件都可能是漏分
+        for (const u of this.units) {
+          if (!assignment[u.unitId]) return true
+        }
+        return false
+      }
+      const poolSet = new Set(pool)
+      for (const unitId of poolSet) {
+        // 池里的件已不存在，或数据不一致地同时处于已分配与池中
+        if (!map.has(unitId) || assignment[unitId]) return true
+      }
+      for (const u of this.units) {
+        if (!assignment[u.unitId] && !poolSet.has(u.unitId)) return true
+      }
+      return false
     },
 
     /** 差值超过平均值 10% 时给出调整建议 */
@@ -215,9 +246,11 @@ export const useProjectStore = defineStore('project', {
         .replace(/\s+/g, ' ')
         .trim()
         .replace(/[. ]+$/, '')
-        .slice(0, 60)
+      // 按码点截断，避免把 emoji 等代理对切成半个字符
+      const clipped = clipText(cleaned, 60)
         .replace(/[. ]+$/, '')
-      return `${cleaned || DEFAULT_TITLE}-${formatDate()}`
+        .trim()
+      return `${clipped || DEFAULT_TITLE}-${formatDate()}`
     }
   },
 
@@ -227,6 +260,7 @@ export const useProjectStore = defineStore('project', {
     snapshot(): Snapshot {
       return deepClone({
         title: this.title,
+        issuer: this.issuer,
         remark: this.remark,
         currency: this.currency,
         materials: this.materials,
@@ -248,6 +282,7 @@ export const useProjectStore = defineStore('project', {
     restore(snap: Snapshot): void {
       const s = deepClone(snap)
       this.title = s.title
+      this.issuer = s.issuer ?? ''
       this.remark = s.remark
       this.currency = s.currency
       this.materials = s.materials
@@ -282,6 +317,7 @@ export const useProjectStore = defineStore('project', {
       return {
         version: 1,
         title: this.title,
+        issuer: this.issuer,
         remark: this.remark,
         currency: this.currency,
         materials: deepClone(this.materials),
@@ -306,6 +342,7 @@ export const useProjectStore = defineStore('project', {
       if (!result.ok) throw new Error(result.reason)
       const project = result.project
       this.title = project.title
+      this.issuer = project.issuer
       this.remark = project.remark
       this.currency = project.currency
       this.materials = project.materials
@@ -327,10 +364,14 @@ export const useProjectStore = defineStore('project', {
     /* ---------- 物资 ---------- */
 
     addMaterial(name: string, price: number, quantity: number): void {
-      const trimmed = name.trim()
+      const trimmed = normalizeName(name)
       if (!trimmed) throw new Error('物资名称不能为空')
+      if (trimmed.length > MAX_MATERIAL_NAME) {
+        throw new Error(`物资名称不能超过 ${MAX_MATERIAL_NAME} 个字符`)
+      }
       const p = round2(Number(price))
       if (!Number.isFinite(p) || p <= 0) throw new Error('单价必须为大于 0 的数字')
+      if (p > MAX_PRICE) throw new Error(`单价不能超过 ${MAX_PRICE}`)
       const q = normalizeQuantity(quantity)
       if (this.wouldExceedUnitLimit(q)) {
         throw new Error(`物资总件数将超过上限（${MAX_UNITS}），请减少数量`)
@@ -342,14 +383,19 @@ export const useProjectStore = defineStore('project', {
     updateMaterial(id: string, patch: Partial<Omit<Material, 'id'>>): void {
       const m = this.materials.find((x) => x.id === id)
       if (!m) return
-      if (patch.name !== undefined && !patch.name.trim()) {
-        throw new Error('物资名称不能为空')
+      if (patch.name !== undefined) {
+        const trimmed = normalizeName(patch.name)
+        if (!trimmed) throw new Error('物资名称不能为空')
+        if (trimmed.length > MAX_MATERIAL_NAME) {
+          throw new Error(`物资名称不能超过 ${MAX_MATERIAL_NAME} 个字符`)
+        }
       }
       if (patch.price !== undefined) {
         const p = round2(Number(patch.price))
         if (!Number.isFinite(p) || p <= 0) throw new Error('单价必须为大于 0 的数字')
+        if (p > MAX_PRICE) throw new Error(`单价不能超过 ${MAX_PRICE}`)
       }
-      const nextName = patch.name !== undefined ? patch.name.trim() : m.name
+      const nextName = patch.name !== undefined ? normalizeName(patch.name) : m.name
       const nextPrice = patch.price !== undefined ? round2(Number(patch.price)) : m.price
       let nextQty = m.quantity
       if (patch.quantity !== undefined) {
@@ -395,33 +441,62 @@ export const useProjectStore = defineStore('project', {
       ;[this.materials[idx], this.materials[target]] = [this.materials[target], this.materials[idx]]
     },
 
+    /**
+     * 批量导入物资：解析层已过滤非法行，这里再做一次入口清洗（防御外部直接调用），
+     * 统一名称长度、两位小数单价、数量口径，并保证 id 唯一（重复 id 会撞 unitId）。
+     * 任何一条非法都会整体拒绝，不产生部分导入或脏历史。
+     */
     addImportedMaterials(list: Material[]): void {
       if (!list.length) return
-      const add = list.reduce((acc, m) => acc + unitsOfMaterial(m), 0)
+      const seenIds = new Set<string>()
+      const sanitized: Material[] = list.map((raw) => {
+        const name = clipText(normalizeName(String(raw?.name ?? '')), MAX_MATERIAL_NAME)
+        if (!name) throw new Error('导入数据包含空名称的物资，已取消导入')
+        const price = round2(Number(raw?.price))
+        if (!Number.isFinite(price) || price <= 0 || price > MAX_PRICE) {
+          throw new Error(
+            `导入数据中「${name}」的单价非法（需大于 0 且不超过 ${MAX_PRICE}），已取消导入`
+          )
+        }
+        const quantity = normalizeQuantity(raw?.quantity)
+        let id = typeof raw?.id === 'string' && raw.id ? raw.id : ''
+        if (!id || seenIds.has(id)) id = uid('m')
+        seenIds.add(id)
+        return { id, name, price, quantity }
+      })
+      const add = sanitized.reduce((acc, m) => acc + unitsOfMaterial(m), 0)
       if (this.wouldExceedUnitLimit(add)) {
         throw new Error(`导入后物资总件数将超过上限（${MAX_UNITS}），请精简后再导入`)
       }
       this.pushHistory()
-      this.materials.push(...list)
+      this.materials.push(...sanitized)
     },
 
     /* ---------- 人员 ---------- */
 
     addPerson(name: string): void {
-      const trimmed = name.trim()
+      const trimmed = normalizeName(name)
       if (!trimmed) throw new Error('姓名不能为空')
+      if (trimmed.length > MAX_PERSON_NAME) {
+        throw new Error(`姓名不能超过 ${MAX_PERSON_NAME} 个字符`)
+      }
       if (this.people.some((p) => p.name === trimmed)) {
         throw new Error(`已有同名人员「${trimmed}」`)
       }
-      if (this.people.length >= 200) throw new Error('人员数量已达上限（200 人）')
+      if (this.people.length >= MAX_PEOPLE) {
+        throw new Error(`人员数量已达上限（${MAX_PEOPLE} 人）`)
+      }
       this.pushHistory()
       this.people.push({ id: uid('p'), name: trimmed })
     },
 
     renamePerson(id: string, name: string): void {
       const p = this.people.find((x) => x.id === id)
-      const trimmed = name.trim()
+      const trimmed = normalizeName(name)
       if (!p || !trimmed) throw new Error('姓名不能为空')
+      if (trimmed.length > MAX_PERSON_NAME) {
+        throw new Error(`姓名不能超过 ${MAX_PERSON_NAME} 个字符`)
+      }
       if (this.people.some((x) => x.id !== id && x.name === trimmed)) {
         throw new Error(`已有同名人员「${trimmed}」`)
       }
@@ -458,14 +533,14 @@ export const useProjectStore = defineStore('project', {
       const existing = new Set(this.people.map((p) => p.name))
       const additions: string[] = []
       for (const raw of names) {
-        const name = raw.trim()
+        const name = clipText(normalizeName(raw), MAX_PERSON_NAME)
         if (!name || existing.has(name)) continue
         existing.add(name)
         additions.push(name)
       }
       if (!additions.length) return
-      if (this.people.length + additions.length > 200) {
-        throw new Error(`导入后人员数量将超过上限（200 人），请精简名单后再导入`)
+      if (this.people.length + additions.length > MAX_PEOPLE) {
+        throw new Error(`导入后人员数量将超过上限（${MAX_PEOPLE} 人），请精简名单后再导入`)
       }
       this.pushHistory()
       this.people.push(...additions.map((name) => ({ id: uid('p'), name })))
@@ -482,10 +557,10 @@ export const useProjectStore = defineStore('project', {
         throw new Error('没有参与分配的人员，请在人员卡片上打开「参与分配」开关')
       }
       // 先计算再入历史：抛异常时不产生任何状态变化
+      const units = expandUnits(this.materials)
       let assignment: Record<string, string>
       if (this.allowSurplus) {
         // 允许剩余：每人不超过人均价值，装不下的件留作未分配
-        const units = expandUnits(this.materials)
         const totalValue = units.reduce((acc, u) => acc + u.price, 0)
         assignment = greedyAssignCapped(units, participants.map((p) => p.id), totalValue / participants.length)
       } else {
@@ -494,6 +569,9 @@ export const useProjectStore = defineStore('project', {
           random: { restarts: this.randomRestarts, seed: this.randomSeed ?? undefined }
         }).assignment
       }
+      // 记录明确留在未分配池的件：方案生成后池中的件不算「失效」，
+      // 只有生成后才新增的件（不在 assignment 也不在 poolUnits）才会触发失效判定
+      const poolUnits = units.filter((u) => !assignment[u.unitId]).map((u) => u.unitId)
       this.pushHistory()
       // 编号取现有最大编号 + 1，删除中间方案后不会重名
       const maxNum = this.schemes.reduce((acc, s) => {
@@ -506,7 +584,8 @@ export const useProjectStore = defineStore('project', {
         createdAt: new Date().toISOString(),
         // 剩余模式的实际算法是带人均上限的贪心装填，如实记为 greedy
         strategy: this.allowSurplus ? 'greedy' : strategy,
-        assignment
+        assignment,
+        poolUnits
       }
       this.schemes.push(scheme)
       if (this.schemes.length > SCHEME_LIMIT) this.schemes.shift()
@@ -524,9 +603,12 @@ export const useProjectStore = defineStore('project', {
       if (!this.unitMap.has(unitId)) return
       if (toPersonId === null) {
         // 取消分配（拖回未分配池）：仅当该件当前确实在分配中才有意义
-        if (!(unitId in scheme.assignment)) return
+        if (scheme.assignment[unitId] === undefined) return
         this.pushHistory()
         delete scheme.assignment[unitId]
+        const pool = new Set(scheme.poolUnits ?? [])
+        pool.add(unitId)
+        scheme.poolUnits = [...pool]
         scheme.strategy = 'manual'
         return
       }
@@ -536,6 +618,9 @@ export const useProjectStore = defineStore('project', {
       if (from === toPersonId) return
       this.pushHistory()
       scheme.assignment[unitId] = toPersonId
+      if (scheme.poolUnits?.length) {
+        scheme.poolUnits = scheme.poolUnits.filter((id) => id !== unitId)
+      }
       scheme.strategy = 'manual'
     },
 
@@ -544,6 +629,8 @@ export const useProjectStore = defineStore('project', {
       if (!scheme) return
       this.pushHistory()
       scheme.assignment = {}
+      // 清空后全部件都明确位于未分配池，避免刚清空就提示「方案失效」
+      scheme.poolUnits = this.units.map((u) => u.unitId)
       scheme.lockedUnits = undefined
       scheme.strategy = 'manual'
     },
@@ -569,9 +656,15 @@ export const useProjectStore = defineStore('project', {
       if (!scheme) return false
       const ids = this.people.filter((p) => p.active !== false).map((p) => p.id)
       if (ids.length < 2) throw new Error('参与分配的人员不足 2 人，无法优化')
-      const result = optimizeAssignment(scheme.assignment, this.units, ids, {
+      const units = this.units
+      // 「允许剩余」模式必须继续遵守人均上限，不能借重新优化把某人推过上限
+      const cap = this.allowSurplus
+        ? units.reduce((acc, u) => acc + u.price, 0) / ids.length
+        : undefined
+      const result = optimizeAssignment(scheme.assignment, units, ids, {
         maxPasses: this.optimizeMaxPasses,
-        locked: new Set(scheme.lockedUnits ?? [])
+        locked: new Set(scheme.lockedUnits ?? []),
+        cap
       })
       if (!result.improved) return false
       this.pushHistory()
@@ -637,14 +730,25 @@ export const useProjectStore = defineStore('project', {
       if (patch.printPageNumbers !== undefined) this.printPageNumbers = patch.printPageNumbers
     },
 
-    updateSettings(patch: { title?: string; remark?: string; currency?: string }): void {
+    updateSettings(patch: {
+      title?: string
+      issuer?: string
+      remark?: string
+      currency?: string
+    }): void {
       const nextTitle =
-        patch.title !== undefined ? patch.title.trim() || DEFAULT_TITLE : this.title
-      const nextRemark = patch.remark !== undefined ? patch.remark : this.remark
-      const nextCurrency =
-        patch.currency !== undefined && patch.currency ? patch.currency : this.currency
+        patch.title !== undefined ? clipText(patch.title.trim(), MAX_TITLE) || DEFAULT_TITLE : this.title
+      const nextIssuer =
+        patch.issuer !== undefined ? clipText(patch.issuer.trim(), MAX_TITLE) : this.issuer
+      const nextRemark = patch.remark !== undefined ? clipText(patch.remark, MAX_REMARK) : this.remark
+      let nextCurrency = this.currency
+      if (patch.currency !== undefined) {
+        const c = clipText(patch.currency.trim(), MAX_CURRENCY)
+        if (c) nextCurrency = c
+      }
       if (
         nextTitle === this.title &&
+        nextIssuer === this.issuer &&
         nextRemark === this.remark &&
         nextCurrency === this.currency
       ) {
@@ -652,6 +756,7 @@ export const useProjectStore = defineStore('project', {
       }
       this.pushHistory()
       this.title = nextTitle
+      this.issuer = nextIssuer
       this.remark = nextRemark
       this.currency = nextCurrency
     },

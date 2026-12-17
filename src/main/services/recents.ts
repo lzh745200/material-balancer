@@ -16,7 +16,10 @@ function readRecents(): string[] {
     const raw = fs.readFileSync(recentsPath(), 'utf-8')
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return parsed.filter((p): p is string => typeof p === 'string')
+    // 防御被手工改坏的 recents.json：过滤非字符串/空串并截断到上限
+    return parsed
+      .filter((p): p is string => typeof p === 'string' && p.trim() !== '')
+      .slice(0, MAX_RECENTS)
   } catch {
     return []
   }

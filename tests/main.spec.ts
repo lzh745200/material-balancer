@@ -216,3 +216,33 @@ describe('导出写入路径', () => {
     expect(fs.readdirSync(workdir).filter((n) => n.endsWith('.tmp'))).toEqual([])
   })
 })
+
+describe('草稿与最近列表的边界防护', () => {
+  it('超大草稿写入被拒绝并返回原因、不落盘；正常草稿可写可读可清', async () => {
+    registerIpcHandlers(() => true)
+    const save = invokeHandlers.get(IPC.DraftSave)!
+    const load = invokeHandlers.get(IPC.DraftLoad)!
+    const tooBig = 'x'.repeat(25 * 1024 * 1024 + 1)
+    const rejected = (await save(trustedEvent, tooBig)) as { ok: boolean; error?: string }
+    expect(rejected.ok).toBe(false)
+    expect(rejected.error).toContain('上限')
+    expect(await load(trustedEvent)).toBeNull()
+
+    expect(await save(trustedEvent, '{"version":1}')).toEqual({ ok: true })
+    expect(await load(trustedEvent)).toBe('{"version":1}')
+    expect(await save(trustedEvent, '')).toEqual({ ok: true })
+    expect(await load(trustedEvent)).toBeNull()
+  })
+
+  it('最近列表读取过滤非法条目并截断到 10 条', async () => {
+    registerIpcHandlers(() => true)
+    const file = path.join(state.userData, 'recents.json')
+    fs.writeFileSync(
+      file,
+      JSON.stringify(['', '  ', 123, '/a.mproj', ...Array.from({ length: 15 }, (_, i) => `/f${i}.mproj`)])
+    )
+    const list = (await invokeHandlers.get(IPC.RecentsList)!(trustedEvent)) as string[]
+    expect(list).toHaveLength(10)
+    expect(list.every((p) => typeof p === 'string' && p.trim() !== '')).toBe(true)
+  })
+})

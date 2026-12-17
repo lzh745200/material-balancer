@@ -19,7 +19,7 @@ import { validateProject, validateProjectDetailed } from '../src/shared/validate
 import { MAX_UNITS } from '../src/shared/types'
 import { buildTemplateWorkbook } from '../src/main/services/template'
 import { atomicWriteFileSync } from '../src/main/services/atomic'
-import { buildPersonRows } from '../src/renderer/src/print/rows'
+import { buildPersonRows, formatItemName } from '../src/renderer/src/print/rows'
 import { buildPrintHtml } from '../src/renderer/src/print/buildPrintHtml'
 import { buildDetailCsv } from '../src/renderer/src/utils/csvExport'
 import { buildXlsxWorkbook } from '../src/renderer/src/utils/xlsxExport'
@@ -399,7 +399,7 @@ describe('validateProject 项目校验', () => {
   })
 })
 
-describe('buildPersonRows / buildPrintHtml / buildDetailCsv', () => {
+describe('buildPersonRows / buildPrintHtml / buildDetailCsv（A4 横向发放表）', () => {
   const rows = buildPersonRows(
     [
       { id: 'p1', name: '张三' },
@@ -413,8 +413,16 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv', () => {
     ],
     { 'm1#1': 'p1', 'm1#2': 'p1', 'm2#1': 'p2', 'm3#1': 'p2' }
   )
+  const baseInput = {
+    title: '物资分配领取表',
+    issuer: '某某单位工会',
+    remark: '',
+    currency: '¥',
+    rows,
+    generatedAt: '2026-12-17 21:40'
+  }
 
-  it('同一人的同种物资合并数量，总价值正确', () => {
+  it('同一人的同种物资合并数量，总价值正确；物资名称带 ×N 后缀', () => {
     expect(rows[0].items).toEqual([{ name: '笔记本', price: 5, quantity: 2, subtotal: 10 }])
     expect(rows[0].total).toBe(10)
     expect(rows[1].items).toEqual([
@@ -422,47 +430,89 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv', () => {
       { name: '橡皮', price: 1, quantity: 1, subtotal: 1 }
     ])
     expect(rows[1].total).toBe(4)
+    expect(formatItemName(rows[0].items[0])).toBe('笔记本 ×2')
+    expect(formatItemName(rows[1].items[0])).toBe('钢笔')
   })
 
-  it('打印 HTML：包含标题、表格结构并转义 HTML 字符', () => {
-    const html = buildPrintHtml({ title: '物资分配领取表', remark: '', currency: '¥', rows, generatedAt: '2026-08-29 12:00' })
-    expect(html).toContain('物资分配领取表')
-    expect(html).toContain('rowspan="2"')
-    expect(html).toContain('签字栏')
+  it('每项物资必须有有效单价：非法单价抛出具名错误而不是导出缺单价的表格', () => {
+    expect(() =>
+      buildPersonRows(
+        [{ id: 'p1', name: '张三' }],
+        [{ unitId: 'm1#1', materialId: 'm1', name: '问题物资', price: 0 }],
+        { 'm1#1': 'p1' }
+      )
+    ).toThrow(/缺少有效单价/)
+    expect(() =>
+      buildPersonRows(
+        [{ id: 'p1', name: '张三' }],
+        [{ unitId: 'm1#1', materialId: 'm1', name: '问题物资', price: Number.NaN }],
+        { 'm1#1': 'p1' }
+      )
+    ).toThrow(/缺少有效单价/)
+  })
+
+  it('打印 HTML：A4 横向、页面设置、边框、行列表头顺序与重复表头规则', () => {
+    const html = buildPrintHtml(baseInput)
+    // 页面设置：A4 横向 + 页边距；保留字体注入与页码覆盖标记
+    expect(html).toContain('@page { size: A4 landscape; margin: 10mm 12mm; }')
     expect(html).toContain('<!--FONT_INJECT-->')
+    expect(html).toContain('<!--PDF_PAGE_OVERRIDE-->')
+    // 标题 + 制表单位居左、制表时间居右
+    expect(html).toContain('<h1>物资分配领取表</h1>')
+    expect(html).toContain('<div class="meta">')
+    expect(html).toContain('<span class="issuer">制表单位：某某单位工会</span>')
+    expect(html).toContain('<span class="time">制表时间：2026-12-17 21:40</span>')
+    expect(html.indexOf('制表单位：')).toBeLessThan(html.indexOf('制表时间：'))
+    // 表头列顺序固定
+    expect(html).toContain(
+      '<thead><tr><th>物资名称</th><th>姓名</th><th>单价</th><th>总价</th><th>签领</th><th>备注</th></tr></thead>'
+    )
+    // 全边框 + 列宽固定 + 表头每页重复 + 人员块不跨页
+    expect(html).toContain('border-collapse: collapse')
+    expect(html).toContain('border: 1px solid #222')
+    expect(html).toContain('table-layout: fixed')
+    expect(html).toContain('thead { display: table-header-group; }')
+    expect(html).toContain('tbody.person-block { break-inside: avoid; page-break-inside: avoid; }')
+    // 金额两位小数、数量后缀、合计行
+    expect(html).toContain('¥5.00')
+    expect(html).toContain('¥10.00')
+    expect(html).toContain('笔记本 ×2')
+    expect(html).toContain('合计（2 人 / 4 件）')
+    expect(html).toContain('¥14.00')
+    // HTML 转义
     expect(html).not.toContain('李<四>')
     expect(html).toContain('李&lt;四&gt;')
   })
 
-  it('打印 HTML：合计行货币符号也被转义（回归：自定义币种含 HTML 注入打印/PDF）', () => {
-    const html = buildPrintHtml({ title: 'T', remark: '', currency: '<b>', rows, generatedAt: 'x' })
+  it('同一人多种物资时姓名纵向合并、只出现一次（杜绝姓名重复）', () => {
+    const html = buildPrintHtml(baseInput)
+    // 李四（转义后）有 2 项物资：姓名单元格 rowspan=2，且姓名文本只出现一次
+    const name = '李&lt;四&gt;'
+    expect((html.match(new RegExp(name, 'g')) ?? []).length).toBe(1)
+    expect(html).toContain(`<td class="c name-cell" rowspan="2">${name}</td>`)
+    // 张三只有 1 项物资：rowspan=1，同样只出现一次
+    expect((html.match(/>张三</g) ?? []).length).toBe(1)
+    expect(html).toContain('<td class="c name-cell" rowspan="1">张三</td>')
+    // 第二行不再出现姓名/签领/备注单元格
+    const liRow2 = html.split('<tbody class="person-block">')[2].split('</tr>')[1]
+    expect(liRow2).not.toContain('name-cell')
+    expect(liRow2).not.toContain('class="sign"')
+  })
+
+  it('打印 HTML：自定义币种/标题/备注/制表单位全部转义；制表单位留空输出手写横线', () => {
+    const html = buildPrintHtml({
+      ...baseInput,
+      title: '<b>T</b>',
+      issuer: '',
+      remark: '备注<script>',
+      currency: '<b>'
+    })
     expect(html).not.toContain('<b>')
     expect(html).toContain('&lt;b&gt;')
-  })
-
-  it('CSV 明细：含表头与合计，逗号正确加引号', () => {
-    const csv = buildDetailCsv(rows, '¥')
-    const lines = csv.trim().split('\r\n')
-    expect(lines[0]).toContain('序号,人员姓名,物资名称')
-    expect(csv).toContain('张三')
-    expect(csv.includes('"张三"')).toBe(false) // 无特殊字符不加引号
-    expect(lines[lines.length - 1]).toContain('合计,14')
-  })
-
-  it('CSV 公式注入被转义（含前导空白的 = 开头名称按文本处理）', () => {
-    const risky = buildPersonRows(
-      [{ id: 'p1', name: '张三' }],
-      [{ unitId: 'm1#1', materialId: 'm1', name: '  =HYPERLINK("http://x","点我")', price: 1 }],
-      { 'm1#1': 'p1' }
-    )
-    const csv = buildDetailCsv(risky, '¥')
-    expect(csv).toContain(`'  =HYPERLINK`)
-  })
-
-  it('币种符号含逗号 / 引号时表头加引号包裹', () => {
-    const csv = buildDetailCsv(rows, 'usd,"x"')
-    const lines = csv.trim().split('\r\n')
-    expect(lines[0]).toContain('"单价（usd,""x""）"')
+    expect(html).not.toContain('<script>')
+    expect(html).toContain('&lt;script&gt;')
+    expect(html).toContain('<span class="blank-line"></span>')
+    expect(html).toContain('备注：备注&lt;script&gt;')
   })
 
   it('无分配物资人员打印为占位行；签名脚注不被分页拆断', () => {
@@ -475,34 +525,72 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv', () => {
       { 'm1#1': 'p1' }
     )
     expect(empty[1].items).toHaveLength(0)
-    const html = buildPrintHtml({ title: 'T', remark: '', currency: '¥', rows: empty, generatedAt: 'x' })
+    const html = buildPrintHtml({ ...baseInput, rows: empty })
     expect(html).toContain('（无分配物资）')
     expect(html).toContain('.foot')
-    expect(html).toContain('page-break-inside: avoid')
+    expect(html).toContain('break-inside: avoid')
+    expect(html).toContain('合计（2 人 / 1 件）')
   })
 
-  it('小块人员整块禁止跨页；大块人员每行重复姓名（续页行淡色）', () => {
+  it('小块人员整块不跨页；超过 14 行的大块自动分块并标注（续），每块姓名仍只出现一次', () => {
     const small = buildPrintHtml({
-      title: 'T', remark: '', currency: '¥',
-      rows: buildPersonRows([{ id: 'p1', name: '张三' }],
+      ...baseInput,
+      rows: buildPersonRows(
+        [{ id: 'p1', name: '张三' }],
         [{ unitId: 'm1#1', materialId: 'm1', name: '本子', price: 5 }],
-        { 'm1#1': 'p1' }),
-      generatedAt: 'x'
+        { 'm1#1': 'p1' }
+      )
     })
-    expect(small).toContain('<tbody class="block">')
+    expect(small).toContain('<tbody class="person-block">')
+    expect(small).toContain('rowspan="1"')
 
-    // 15 件超过 PAGE_SAFE_ROWS(14)：不用 rowspan 合并姓名，每行都有姓名单元格
     const units = Array.from({ length: 15 }, (_, i) => ({
-      unitId: `m${i + 1}#1`, materialId: `m${i + 1}`, name: `物${i + 1}`, price: 1
+      unitId: `m${i + 1}#1`,
+      materialId: `m${i + 1}`,
+      name: `物${i + 1}`,
+      price: 1
     }))
     const assignment = Object.fromEntries(units.map((u) => [u.unitId, 'p1']))
     const large = buildPrintHtml({
-      title: 'T', remark: '', currency: '¥',
-      rows: buildPersonRows([{ id: 'p1', name: '张三' }], units, assignment),
-      generatedAt: 'x'
+      ...baseInput,
+      rows: buildPersonRows([{ id: 'p1', name: '张三' }], units, assignment)
     })
-    expect(large).toContain('name-cell cont')
-    expect((large.match(/name-cell/g) ?? []).length).toBeGreaterThanOrEqual(15)
+    // 15 行拆成 14 + 1 两块，块内 rowspan 不跨页，第二块姓名标注（续）
+    expect((large.match(/<tbody class="person-block">/g) ?? []).length).toBe(2)
+    expect(large).toContain('<td class="c name-cell" rowspan="14">张三</td>')
+    expect(large).toContain('<td class="c name-cell" rowspan="1">张三（续）</td>')
+    expect((large.match(/张三/g) ?? []).length).toBe(2)
+  })
+
+  it('CSV 明细：六列表头与打印表一致，姓名只写在首行，含合计行', () => {
+    const csv = buildDetailCsv(rows)
+    const lines = csv.trim().split('\r\n')
+    expect(lines[0]).toBe('物资名称,姓名,单价,总价,签领,备注')
+    expect(lines[1]).toBe('笔记本 ×2,张三,5,10,,')
+    expect(lines[2]).toBe('钢笔,李<四>,3,3,,')
+    expect(lines[3]).toBe('橡皮,,1,1,,')
+    expect(lines[lines.length - 1]).toBe('合计（2 人 / 4 件）,,,14,,')
+    expect(csv.includes('"张三"')).toBe(false)
+  })
+
+  it('CSV 公式注入被转义（含前导空白的 = 开头名称按文本处理）', () => {
+    const risky = buildPersonRows(
+      [{ id: 'p1', name: '张三' }],
+      [{ unitId: 'm1#1', materialId: 'm1', name: '  =HYPERLINK("http://x","点我")', price: 1 }],
+      { 'm1#1': 'p1' }
+    )
+    const csv = buildDetailCsv(risky)
+    expect(csv).toContain(`'  =HYPERLINK`)
+  })
+
+  it('CSV 含逗号/引号的姓名与物资名正确加引号', () => {
+    const tricky = buildPersonRows(
+      [{ id: 'p1', name: '张,三' }],
+      [{ unitId: 'm1#1', materialId: 'm1', name: '笔记本"A4"', price: 1 }],
+      { 'm1#1': 'p1' }
+    )
+    const csv = buildDetailCsv(tricky)
+    expect(csv).toContain('"笔记本""A4""","张,三",1,1,,')
   })
 
   it('XLSX 合计金额按两位小数归一，避免浮点尾差', () => {
@@ -522,8 +610,8 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv', () => {
     expect(summary[3]).toEqual(['', '合计', 2, 0.3])
   })
 
-  it('XLSX 导出包含分配明细与按人汇总两个 sheet 且数值正确', () => {
-    const rows = buildPersonRows(
+  it('XLSX 导出：分配明细六列、姓名纵向合并，按人汇总数值正确', () => {
+    const xlsxRows = buildPersonRows(
       [
         { id: 'p1', name: '张三' },
         { id: 'p2', name: '李四' }
@@ -535,15 +623,194 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv', () => {
       ],
       { 'm1#1': 'p1', 'm1#2': 'p1', 'm2#1': 'p2' }
     )
-    const wb = XLSX.read(buildXlsxWorkbook(rows, 'T', '¥'), { type: 'buffer' })
+    const wb = XLSX.read(buildXlsxWorkbook(xlsxRows, 'T', '¥'), { type: 'buffer' })
     expect(wb.SheetNames).toEqual(['分配明细', '按人汇总'])
     const detail = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets['分配明细'], { header: 1 })
-    expect(detail[0]).toContain('物资名称')
-    expect(detail.some((r) => String(r[2] ?? '') === '笔记本')).toBe(true)
+    expect(detail[0]).toEqual(['物资名称', '姓名', '单价', '总价', '签领', '备注'])
+    expect(detail[1]).toEqual(['笔记本 ×2', '张三', 5, 10, '', ''])
+    expect(detail[2]).toEqual(['钢笔', '李四', 3, 3, '', ''])
+    expect(detail[3]).toEqual(['合计（2 人 / 3 件）', '', '', 13, '', ''])
+    expect(wb.Sheets['分配明细']['!merges'] ?? []).toHaveLength(0)
+
+    // 同一人 2 项物资时姓名/签领/备注纵向合并
+    const twoItems = buildPersonRows(
+      [{ id: 'p1', name: '张三' }],
+      [
+        { unitId: 'm1#1', materialId: 'm1', name: '笔记本', price: 5 },
+        { unitId: 'm2#1', materialId: 'm2', name: '钢笔', price: 3 }
+      ],
+      { 'm1#1': 'p1', 'm2#1': 'p1' }
+    )
+    const wb2 = XLSX.read(buildXlsxWorkbook(twoItems, 'T', '¥'), { type: 'buffer' })
+    const merges2 = wb2.Sheets['分配明细']['!merges'] ?? []
+    expect(merges2).toHaveLength(3)
+    expect(merges2).toContainEqual({ s: { r: 1, c: 1 }, e: { r: 2, c: 1 } })
+    const detail2 = XLSX.utils.sheet_to_json<unknown[]>(wb2.Sheets['分配明细'], { header: 1 })
+    expect(detail2[1][1]).toBe('张三')
+    expect(detail2[2][1]).toBe('')
     const summary = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets['按人汇总'], { header: 1 })
-    // 表头 + 2 人 + 合计行
     expect(summary).toHaveLength(4)
     expect(summary[1]).toEqual([1, '张三', 2, 10])
     expect(summary[3]).toEqual(['', '合计', 3, 13])
+  })
+
+  it('XLSX 导出：以 = 开头的姓名/物资名保持字符串类型，不被当作公式执行', () => {
+    const risky = buildPersonRows(
+      [{ id: 'p1', name: '=HYPERLINK("http://x","点")' }],
+      [{ unitId: 'm1#1', materialId: 'm1', name: '=1+1', price: 1 }],
+      { 'm1#1': 'p1' }
+    )
+    const wb = XLSX.read(buildXlsxWorkbook(risky, 'T', '¥'), { type: 'buffer' })
+    const detail = wb.Sheets['分配明细']
+    // 列：A 物资名称、B 姓名、C 单价、D 总价、E 签领、F 备注
+    expect(detail.A2.t).toBe('s')
+    expect(detail.B2.t).toBe('s')
+    expect(detail.A2.v).toBe('=1+1')
+    expect(detail.B2.v).toBe('=HYPERLINK("http://x","点")')
+  })
+})
+
+describe('解析与校验加固（回归：超大单价 / 数量溢出 / 封面页误当人员 / 超大工作表）', () => {
+  it('识别 UTF-16 BE BOM', () => {
+    const body = iconv.encode('名称,单价\n笔,3', 'utf-16-be')
+    const buf = Buffer.concat([Buffer.from([0xfe, 0xff]), body])
+    expect(decodeBuffer(buf)).toBe('名称,单价\n笔,3')
+  })
+
+  it('单价归一化到两位小数，拒绝超大值与舍入为零的值（避免合计溢出后保存丢物资）', () => {
+    const { materials, skipped } = parseMaterialsCsv(
+      '名称,单价,数量\n本子,12.345,3\n巨款,1e308,1\n微粒,0.004,1\n上限,99999999,1\n越界,100000000,1'
+    )
+    expect(materials.map((m) => [m.name, m.price])).toEqual([
+      ['本子', 12.35],
+      ['上限', 99999999]
+    ])
+    expect(skipped).toBe(3)
+  })
+
+  it('单行数量超过总件数上限时跳过并给出提示，不影响其余行', () => {
+    const r = parseMaterialsCsv('名称,单价,数量\n正常,2,3\n超量,2,5001')
+    expect(r.materials.map((m) => m.name)).toEqual(['正常'])
+    expect(r.skipped).toBe(1)
+    expect(r.warnings.join('|')).toContain('数量超过上限')
+  })
+
+  it('超长物资名称被截断并提示', () => {
+    const r = parseMaterialsCsv(`名称,单价,数量\n${'长'.repeat(260)},2,1`)
+    expect(r.materials[0].name).toHaveLength(200)
+    expect(r.warnings.join('|')).toContain('已截断')
+  })
+
+  it('「人员名单」表头也被跳过，不会变成幽灵人员', () => {
+    expect(parsePeople('人员名单\n张三\n李四').names).toEqual(['张三', '李四'])
+  })
+
+  it('人员名单 xlsx：优先选择带表头/名称匹配的工作表，不把封面说明当人员', () => {
+    const cover = XLSX.utils.aoa_to_sheet([['使用说明'], ['请填写人员名单']])
+    const people = XLSX.utils.aoa_to_sheet([['姓名'], ['张三'], ['李四']])
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, cover, '封面')
+    XLSX.utils.book_append_sheet(wb, people, '人员名单')
+    const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+    expect(parsePeopleXlsx(buffer)).toEqual({ names: ['张三', '李四'], warnings: [] })
+  })
+
+  it('人员名单 xlsx：无表头时优先名称匹配的工作表', () => {
+    const cover = XLSX.utils.aoa_to_sheet([['说明文字']])
+    const people = XLSX.utils.aoa_to_sheet([['张三'], ['李四']])
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, cover, '封面')
+    XLSX.utils.book_append_sheet(wb, people, '人员名单')
+    const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+    expect(parsePeopleXlsx(buffer).names).toEqual(['张三', '李四'])
+  })
+
+  it('超过行数上限的工作表被跳过并提示，其余工作表仍可正常解析', () => {
+    const rows: unknown[][] = [['名称', '单价', '数量']]
+    for (let i = 0; i < 20001; i++) rows.push([`物${i}`, 1, 1])
+    const big = XLSX.utils.aoa_to_sheet(rows)
+    const small = XLSX.utils.aoa_to_sheet([
+      ['名称', '单价', '数量'],
+      ['正常', 2, 1]
+    ])
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, big, '大表')
+    XLSX.utils.book_append_sheet(wb, small, '数据')
+    const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+    const res = parseMaterialsXlsx(buffer)
+    expect(res.materials.map((m) => m.name)).toEqual(['正常'])
+    expect(res.warnings.join('|')).toContain('行数超过上限')
+  })
+
+  it('超过列数上限的工作表被跳过并提示', () => {
+    const wide = XLSX.utils.aoa_to_sheet([Array.from({ length: 65 }, (_, i) => `c${i}`)])
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, wide, '宽表')
+    const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+    const res = parseMaterialsXlsx(buffer)
+    expect(res.materials).toHaveLength(0)
+    expect(res.warnings.join('|')).toContain('列数超过上限')
+  })
+
+  it('validateProject 清洗文本、归一化价格、按姓名去重人员并限制长度', () => {
+    const project = validateProject({
+      title: '  T  ' + 'x'.repeat(200),
+      issuer: '  某某单位  ',
+      remark: 'r'.repeat(600),
+      currency: ' ¥\n ',
+      materials: [
+        { id: 'm1', name: '  本子  ', price: 12.345, quantity: 1 },
+        { id: 'm2', name: '超贵', price: 100_000_000, quantity: 1 }
+      ],
+      people: [
+        { id: 'p1', name: ' 张三 ' },
+        { id: 'p2', name: '张三' },
+        { id: 'p3', name: '李四' }
+      ],
+      schemes: [],
+      activeSchemeId: null
+    })!
+    expect(project.materials).toHaveLength(1)
+    expect(project.materials[0]).toMatchObject({ name: '本子', price: 12.35 })
+    expect(project.people.map((p) => p.id)).toEqual(['p1', 'p3'])
+    expect(project.people[0].name).toBe('张三')
+    expect(project.issuer).toBe('某某单位')
+    expect(project.title).toHaveLength(100)
+    expect(project.remark).toHaveLength(500)
+    expect(project.currency).toBe('¥')
+    // 旧项目文件没有 issuer 字段时归一化为空串（打印为手写横线）
+    expect(
+      validateProject({ materials: [], people: [], schemes: [], activeSchemeId: null })!.issuer
+    ).toBe('')
+  })
+
+  it('方案 poolUnits 校验：剔除幽灵引用与已分配件，空数组保留、缺省保持缺省', () => {
+    const project = validateProject({
+      materials: [{ id: 'm1', name: 'A', price: 5, quantity: 3 }],
+      people: [{ id: 'p1', name: '张三' }],
+      schemes: [
+        {
+          id: 's1',
+          name: '新方案',
+          createdAt: '',
+          strategy: 'greedy',
+          assignment: { 'm1#1': 'p1' },
+          poolUnits: ['m1#1', 'm1#2', 'm1#2', 'ghost#1']
+        },
+        {
+          id: 's2',
+          name: '空池',
+          createdAt: '',
+          strategy: 'greedy',
+          assignment: { 'm1#1': 'p1' },
+          poolUnits: []
+        },
+        { id: 's3', name: '旧方案', createdAt: '', strategy: 'greedy', assignment: { 'm1#1': 'p1' } }
+      ],
+      activeSchemeId: 's1'
+    })!
+    expect(project.schemes[0].poolUnits).toEqual(['m1#2'])
+    expect(project.schemes[1].poolUnits).toEqual([])
+    expect(project.schemes[2].poolUnits).toBeUndefined()
   })
 })

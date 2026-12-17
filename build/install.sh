@@ -435,6 +435,16 @@ run_self_test() {
   fi
   local self_test_line
   self_test_line="$(printf '%s\n' "$output" | sed -n 's/^MATERIAL_BALANCER_SELF_TEST=//p' | tail -n1)"
+  # 自检报告里的 ok 字段才是真正的结论（资源/内置字体缺失时为 false 且进程退出码 1）；
+  # 只检查标记行存在会把 ok:false 误报成「自检通过」
+  case "$self_test_line" in
+    *'"ok":true'*) ;;
+    *)
+      echo "启动自检失败（ok 不为 true），安装已停止（旧版本保持不变）：" >&2
+      printf '%s\n' "$self_test_line" >&2
+      exit 1
+      ;;
+  esac
   echo "启动自检通过：$self_test_line"
   # PDF 渲染只作诊断：失败不阻止安装，但要让用户知道导出 PDF 可能不可用
   case "$self_test_line" in

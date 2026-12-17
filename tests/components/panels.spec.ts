@@ -27,9 +27,11 @@ function mountPanel(component: Parameters<typeof mount>[0]) {
 }
 
 async function setInput(wrapper: ReturnType<typeof mount>, placeholder: string, value: string) {
-  const input = wrapper.findAll('input').find((i) => i.attributes('placeholder') === placeholder)
+  const input = wrapper
+    .findAll('input, textarea')
+    .find((i) => i.attributes('placeholder') === placeholder)
   if (!input) throw new Error(`找不到 placeholder 为 ${placeholder} 的输入框`)
-  ;(input.element as HTMLInputElement).value = value
+  ;(input.element as HTMLInputElement | HTMLTextAreaElement).value = value
   await input.trigger('input')
 }
 
@@ -66,6 +68,28 @@ describe('MaterialPanel 添加物资', () => {
     await clickButton(wrapper, '添加')
     expect(store.materials).toHaveLength(1)
     expect(store.materials[0]).toMatchObject({ name: '笔记本', quantity: 1 })
+  })
+
+  it('长物资名称在自动换行的多行录入框中完整保留，回车可提交（回归：窄输入框显示不全）', async () => {
+    const store = useProjectStore()
+    const wrapper = mountPanel(MaterialPanel)
+    const longName = '超长物资名称'.repeat(10) // 60 字
+    const nameInput = wrapper.find('textarea')
+    expect(nameInput.exists()).toBe(true)
+    expect(nameInput.attributes('maxlength')).toBe('200')
+    ;(nameInput.element as HTMLTextAreaElement).value = longName
+    await nameInput.trigger('input')
+    expect((nameInput.element as HTMLTextAreaElement).value).toBe(longName)
+
+    const priceInput = wrapper.findAll('.price-input input')[0]
+    ;(priceInput.element as HTMLInputElement).value = '8.5'
+    await priceInput.trigger('input')
+    await nameInput.trigger('keydown', { key: 'Enter' })
+    expect(store.materials).toHaveLength(1)
+    expect(store.materials[0].name).toBe(longName)
+    expect(store.materials[0].price).toBe(8.5)
+    // 提交后编辑区清空，便于连续录入
+    expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe('')
   })
 })
 

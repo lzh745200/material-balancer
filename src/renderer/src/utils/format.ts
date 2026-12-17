@@ -1,8 +1,7 @@
 /** 金额与数值格式化 */
+import { round2 } from '@shared/util'
 
-export function round2(v: number): number {
-  return Math.round(v * 100) / 100
-}
+export { round2 }
 
 /** 千分位 + 最多两位小数 */
 export function formatNumber(v: number): string {

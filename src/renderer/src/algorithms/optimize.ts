@@ -12,10 +12,16 @@ export interface OptimizeOptions {
   /**
    * 应急止损（毫秒），默认 8000。仅在极端规模下可能命中，
    * 命中时结果不再保证确定（会输出 console.warn）。
+   * 传入 Number.POSITIVE_INFINITY 可完全关闭墙钟止损（固定种子的随机模式用）。
    */
   timeBudgetMs?: number
   /** 锁定的件：不作为移动 / 交换候选（手动锁定重优化用） */
   locked?: ReadonlySet<string>
+  /**
+   * 每人总价值上限（「允许剩余」模式重新优化时保持人均上限）；
+   * 缺省表示不限制。与 greedyAssignCapped 的 1e-9 容差保持一致。
+   */
+  cap?: number
 }
 
 export interface OptimizeResult {
@@ -38,6 +44,8 @@ interface Op {
 }
 
 const EPS = 1e-9
+/** 人均上限容差（与 greedyAssignCapped 保持一致，避免浮点尾差误杀合法操作） */
+const CAP_EPS = 1e-9
 
 /**
  * 局部搜索优化：在现有分配基础上，通过「单件移动」与「两件交换」
@@ -101,6 +109,7 @@ export function optimizeAssignment(
   let ops = 0
   const outOfBudget = (): boolean => ops >= maxOps
   const locked = options.locked
+  const cap = options.cap
 
   /** 枚举全部候选操作，返回改进量最大的一个（无改进返回 null） */
   const findBestOp = (): Op | null => {
@@ -119,10 +128,11 @@ export function optimizeAssignment(
       for (const target of personIds) {
         if (outOfBudget()) break
         if (target === owner) continue
+        const targetTotal = totalOf.get(target)!
+        // 允许剩余模式：不能把任何人推过人均上限
+        if (cap !== undefined && targetTotal + u.price > cap + CAP_EPS) continue
         ops++
-        const gain =
-          curDiff -
-          diffWith(owner, ownerTotal - u.price, target, totalOf.get(target)! + u.price)
+        const gain = curDiff - diffWith(owner, ownerTotal - u.price, target, targetTotal + u.price)
         if (gain > bestGain) {
           bestGain = gain
           best = { gain, kind: 'move', unitId: u.unitId, toPerson: target }
@@ -146,16 +156,13 @@ export function optimizeAssignment(
           for (const ub of listB) {
             if (outOfBudget()) break swap
             if (locked?.has(ub)) continue
-            ops++
             const priceB = unitsById.get(ub)!.price
-            const gain =
-              curDiff -
-              diffWith(
-                paId,
-                totalOf.get(paId)! - priceA + priceB,
-                pbId,
-                totalOf.get(pbId)! - priceB + priceA
-              )
+            const newA = totalOf.get(paId)! - priceA + priceB
+            const newB = totalOf.get(pbId)! - priceB + priceA
+            // 允许剩余模式：交换后双方都不得越过人均上限
+            if (cap !== undefined && (newA > cap + CAP_EPS || newB > cap + CAP_EPS)) continue
+            ops++
+            const gain = curDiff - diffWith(paId, newA, pbId, newB)
             if (gain > bestGain) {
               bestGain = gain
               best = { gain, kind: 'swap', unitA: ua, unitB: ub }
@@ -167,7 +174,10 @@ export function optimizeAssignment(
     return best
   }
 
-  const hardDeadline = Date.now() + (options.timeBudgetMs ?? 8000)
+  const timeBudgetMs = options.timeBudgetMs ?? 8000
+  const hardDeadline = Number.isFinite(timeBudgetMs)
+    ? Date.now() + timeBudgetMs
+    : Number.POSITIVE_INFINITY
   while (result.passes < maxPasses) {
     if (Date.now() >= hardDeadline) {
       console.warn('[optimize] 命中应急时间止损，本次结果可能不确定')

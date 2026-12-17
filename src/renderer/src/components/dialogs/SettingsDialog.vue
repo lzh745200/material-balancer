@@ -4,6 +4,14 @@
       <el-form-item label="表格标题">
         <el-input v-model="form.title" maxlength="50" show-word-limit placeholder="默认：物资分配领取表" />
       </el-form-item>
+      <el-form-item label="制表单位">
+        <el-input
+          v-model="form.issuer"
+          maxlength="50"
+          show-word-limit
+          placeholder="显示在发放表左上方（留空则打印为手写横线）"
+        />
+      </el-form-item>
       <el-form-item label="备注">
         <el-input
           v-model="form.remark"
@@ -11,7 +19,7 @@
           :rows="2"
           maxlength="100"
           show-word-limit
-          placeholder="将显示在打印表格标题下方（可选）"
+          placeholder="将显示在表格标题下方（可选）"
         />
       </el-form-item>
       <el-form-item label="货币符号">
@@ -78,6 +86,7 @@ const CURRENCIES = ['¥', '$', '€', '£']
 
 const form = reactive({
   title: DEFAULT_TITLE,
+  issuer: '',
   remark: '',
   currency: '¥',
   allowSurplus: false,
@@ -92,6 +101,7 @@ watch(
   (open) => {
     if (open) {
       form.title = store.title
+      form.issuer = store.issuer
       form.remark = store.remark
       form.currency = store.currency
       form.allowSurplus = store.allowSurplus
@@ -109,7 +119,12 @@ const visible = computed({
 })
 
 function save(): void {
-  store.updateSettings({ title: form.title, remark: form.remark, currency: form.currency })
+  store.updateSettings({
+    title: form.title,
+    issuer: form.issuer,
+    remark: form.remark,
+    currency: form.currency
+  })
   store.setAlgoPrefs({
     allowSurplus: form.allowSurplus,
     printPageNumbers: form.printPageNumbers,

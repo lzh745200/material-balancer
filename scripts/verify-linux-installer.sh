@@ -74,6 +74,8 @@ for tarball in dist/*linux-*.tar.gz; do
       printf '%s\n' "$self_test"
       printf '%s\n' "$self_test" | grep -q '^MATERIAL_BALANCER_SELF_TEST=' ||
         fail "打包应用启动自检失败"
+      printf '%s\n' "$self_test" | grep -q '"ok":true' ||
+        fail "打包应用自检 ok 不为 true"
       # 真实 A4 PDF 渲染（含内置中文字体注入）必须成功
       printf '%s\n' "$self_test" | grep -q '"pdfOk":true' ||
         fail "打包应用 PDF 渲染自检未通过"

@@ -14,35 +14,46 @@
       />
     </div>
 
-    <div class="add-row">
+    <div class="editor" :class="{ editing: isEditing }">
       <el-input
-        v-model="name"
+        v-model="editor.name"
+        type="textarea"
+        :autosize="{ minRows: 1, maxRows: 5 }"
+        resize="none"
+        :maxlength="MAX_MATERIAL_NAME"
         placeholder="物资名称（必填）"
         size="small"
-        clearable
-        @keydown.enter="add"
+        class="name-input"
+        @keydown="onEditorKeydown"
       />
-      <el-input-number
-        v-model="price"
-        :min="0.01"
-        :max="99999999"
-        :precision="2"
-        :step="1"
-        :controls="false"
-        size="small"
-        placeholder="单价"
-        class="price-input"
-      />
-      <el-input-number
-        v-model="quantity"
-        :min="1"
-        :max="9999"
-        :step="1"
-        controls-position="right"
-        size="small"
-        class="qty-input"
-      />
-      <el-button type="primary" size="small" @click="add">添加</el-button>
+      <div class="editor-row">
+        <el-input-number
+          v-model="editor.price"
+          :min="0.01"
+          :max="MAX_PRICE"
+          :precision="2"
+          :step="1"
+          :controls="false"
+          size="small"
+          placeholder="单价"
+          class="price-input"
+        />
+        <el-input-number
+          v-model="editor.quantity"
+          :min="1"
+          :max="9999"
+          :step="1"
+          controls-position="right"
+          size="small"
+          class="qty-input"
+        />
+        <el-button type="primary" size="small" class="submit-btn" @click="submit">
+          {{ isEditing ? '保存' : '添加' }}
+        </el-button>
+        <el-button v-if="isEditing" size="small" class="cancel-btn" @click="cancelEdit">
+          取消
+        </el-button>
+      </div>
     </div>
 
     <div class="table-wrap">
@@ -50,58 +61,27 @@
         :data="filtered"
         size="small"
         height="100%"
+        :row-class-name="rowClassName"
         :empty-text="keyword ? '没有匹配的物资' : '暂无物资，请在上方添加或使用「导入物资」'"
       >
-        <el-table-column type="index" label="序号" width="44" align="center" />
-        <el-table-column label="物资名称" min-width="110">
+        <el-table-column type="index" label="序号" width="40" align="center" />
+        <el-table-column label="物资名称" min-width="140">
           <template #default="{ row }">
-            <el-input v-if="editingId === row.id" v-model="draft.name" size="small" @keydown.enter="saveEdit(row)" />
-            <span v-else class="ellipsis" :title="row.name">{{ row.name }}</span>
+            <span class="name-text" :title="row.name">{{ row.name }}</span>
           </template>
         </el-table-column>
         <el-table-column label="单价" width="96" align="right">
-          <template #default="{ row }">
-            <el-input-number
-              v-if="editingId === row.id"
-              v-model="draft.price"
-              :min="0.01"
-              :precision="2"
-              :controls="false"
-              size="small"
-              class="full"
-            />
-            <span v-else>{{ money(row.price) }}</span>
-          </template>
+          <template #default="{ row }">{{ money(row.price) }}</template>
         </el-table-column>
-        <el-table-column label="数量" width="92" align="center">
-          <template #default="{ row }">
-            <el-input-number
-              v-if="editingId === row.id"
-              v-model="draft.quantity"
-              :min="1"
-              :max="9999"
-              controls-position="right"
-              size="small"
-              class="full"
-            />
-            <span v-else>×{{ row.quantity }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="小计" width="88" align="right">
-          <template #default="{ row }">{{ money(row.price * row.quantity) }}</template>
+        <el-table-column label="数量" width="80" align="center">
+          <template #default="{ row }">×{{ row.quantity }}</template>
         </el-table-column>
         <el-table-column label="操作" width="128" align="center">
           <template #default="{ row, $index }">
-            <template v-if="editingId === row.id">
-              <el-button link type="primary" size="small" @click="saveEdit(row)">保存</el-button>
-              <el-button link size="small" @click="cancelEdit">取消</el-button>
-            </template>
-            <template v-else>
-              <el-button link type="primary" size="small" @click="startEdit(row)">编辑</el-button>
-              <el-button link type="danger" size="small" @click="remove(row)">删除</el-button>
-              <el-button link size="small" :disabled="$index === 0" @click="move(row, -1)">↑</el-button>
-              <el-button link size="small" :disabled="$index === filtered.length - 1" @click="move(row, 1)">↓</el-button>
-            </template>
+            <el-button link type="primary" size="small" @click="startEdit(row)">编辑</el-button>
+            <el-button link type="danger" size="small" @click="remove(row)">删除</el-button>
+            <el-button link size="small" :disabled="$index === 0" @click="move(row, -1)">↑</el-button>
+            <el-button link size="small" :disabled="$index === filtered.length - 1" @click="move(row, 1)">↓</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -113,14 +93,23 @@
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { Material } from '@shared/types'
+import { MAX_MATERIAL_NAME, MAX_PRICE } from '@shared/types'
 import { useProjectStore } from '@/stores/project'
 import { formatMoney } from '@/utils/format'
 
 const store = useProjectStore()
 
-const name = ref('')
-const price = ref<number | undefined>(undefined)
-const quantity = ref(1)
+/**
+ * 新增 / 编辑共用一个全宽编辑区：
+ * 物资名称使用自动增高的多行输入，长名称自动换行完整显示（不再被窄列截断）。
+ */
+const editor = reactive({
+  name: '',
+  price: undefined as number | undefined,
+  quantity: 1
+})
+const editingId = ref<string | null>(null)
+const isEditing = computed(() => editingId.value !== null)
 
 const keyword = ref('')
 const filtered = computed(() => {
@@ -129,63 +118,88 @@ const filtered = computed(() => {
   return store.materials.filter((m) => m.name.toLowerCase().includes(k))
 })
 
-const editingId = ref<string | null>(null)
-const draft = reactive({ name: '', price: 1, quantity: 1 })
-
 const money = (v: number) => formatMoney(v, store.currency)
 
-function add(): void {
-  const trimmed = name.value.trim()
+function resetEditor(): void {
+  editor.name = ''
+  editor.price = undefined
+  editor.quantity = 1
+  editingId.value = null
+}
+
+/** 校验编辑区并返回清洗后的值；不合法时给出提示并返回 null */
+function readEditor(): { name: string; price: number; quantity: number } | null {
+  const trimmed = editor.name.trim()
   if (!trimmed) {
     ElMessage.warning('请填写物资名称')
-    return
+    return null
   }
-  if (!price.value || price.value <= 0) {
+  if (!editor.price || editor.price <= 0) {
     ElMessage.warning('单价必须为大于 0 的数字')
-    return
+    return null
   }
-  if (store.materials.some((m) => m.name === trimmed)) {
+  if (editor.price > MAX_PRICE) {
+    ElMessage.warning(`单价不能超过 ${MAX_PRICE}`)
+    return null
+  }
+  return { name: trimmed, price: editor.price, quantity: editor.quantity ?? 1 }
+}
+
+function add(): void {
+  const data = readEditor()
+  if (!data) return
+  if (store.materials.some((m) => m.name === data.name)) {
     ElMessage.warning('已存在同名物资，若规格不同建议用名称区分（如「笔记本 A4」「笔记本 B5」）')
   }
   try {
-    store.addMaterial(trimmed, price.value, quantity.value)
+    store.addMaterial(data.name, data.price, data.quantity)
   } catch (err) {
     ElMessage.error((err as Error).message)
     return
   }
-  name.value = ''
-  price.value = undefined
-  quantity.value = 1
+  resetEditor()
 }
 
 function startEdit(row: Material): void {
   editingId.value = row.id
-  draft.name = row.name
-  draft.price = row.price
-  draft.quantity = row.quantity
+  editor.name = row.name
+  editor.price = row.price
+  editor.quantity = row.quantity
 }
 
-function cancelEdit(): void {
-  editingId.value = null
-}
-
-function saveEdit(row: Material): void {
-  const trimmed = draft.name.trim()
-  if (!trimmed) {
-    ElMessage.warning('物资名称不能为空')
-    return
-  }
-  if (!draft.price || draft.price <= 0) {
-    ElMessage.warning('单价必须为大于 0 的数字')
-    return
-  }
+function saveEdit(): void {
+  const id = editingId.value
+  if (!id) return
+  const data = readEditor()
+  if (!data) return
   try {
-    store.updateMaterial(row.id, { name: trimmed, price: draft.price, quantity: draft.quantity })
+    store.updateMaterial(id, data)
   } catch (err) {
     ElMessage.error((err as Error).message)
     return
   }
-  editingId.value = null
+  resetEditor()
+}
+
+function cancelEdit(): void {
+  resetEditor()
+}
+
+function submit(): void {
+  if (editingId.value) saveEdit()
+  else add()
+}
+
+/** Enter 提交（输入法组字中的 Enter 不提交）；Shift+Enter 保留为换行输入 */
+function onEditorKeydown(e: KeyboardEvent): void {
+  if (e.key !== 'Enter' || e.shiftKey) return
+  if (e.isComposing || e.keyCode === 229) return
+  e.preventDefault()
+  submit()
+}
+
+function rowClassName({ row }: { row: Material }): string {
+  return row.id === editingId.value ? 'editing-row' : ''
 }
 
 function move(row: Material, dir: -1 | 1): void {
@@ -199,40 +213,62 @@ function move(row: Material, dir: -1 | 1): void {
 }
 
 function remove(row: Material): void {
+  if (editingId.value === row.id) resetEditor()
   store.removeMaterial(row.id)
 }
 </script>
 
 <style scoped>
 .panel-title .search {
-  width: 160px;
+  width: 150px;
   margin-left: auto;
 }
-.add-row {
+.editor {
   display: flex;
+  flex-direction: column;
   gap: 6px;
   margin-bottom: 8px;
+  padding: 8px;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+  background: #fafbfc;
+  transition: border-color 0.15s, background 0.15s;
 }
-.add-row .el-input {
-  flex: 1;
+.editor.editing {
+  border-color: #409eff;
+  background: #f0f7ff;
+}
+.name-input :deep(.el-textarea__inner) {
+  line-height: 1.5;
+}
+.editor-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .price-input {
-  width: 84px;
-  flex: none;
+  flex: 1 1 0;
+  width: auto;
+  min-width: 80px;
 }
 .qty-input {
   width: 92px;
   flex: none;
 }
-.full {
-  width: 100%;
+.submit-btn,
+.cancel-btn {
+  flex: none;
+  margin-left: 0;
 }
-.ellipsis {
-  display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: middle;
+.name-text {
+  display: block;
+  /* 完整显示长名称：自动换行、不截断、不省略 */
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+:deep(.el-table__body tr.editing-row > td.el-table__cell) {
+  background: #ecf5ff;
 }
 </style>

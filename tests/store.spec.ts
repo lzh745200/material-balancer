@@ -254,13 +254,19 @@ describe('分配方案', () => {
     expect(store.activeSchemeId).toBe(store.schemes[0].id)
   })
 
-  it('设置更新与项目导出/加载', () => {
+  it('设置更新与项目导出/加载（含制表单位）', () => {
     const store = useProjectStore()
     store.addMaterial('A', 2, 1)
     store.addPerson('张三')
-    store.updateSettings({ title: '年会物资领取表', currency: '$', remark: '年会议' })
+    store.updateSettings({
+      title: '年会物资领取表',
+      issuer: '某某单位工会',
+      currency: '$',
+      remark: '年会议'
+    })
     const data = store.exportProject()
     expect(data.title).toBe('年会物资领取表')
+    expect(data.issuer).toBe('某某单位工会')
     expect(data.currency).toBe('$')
     expect(data.version).toBe(1)
 
@@ -269,6 +275,7 @@ describe('分配方案', () => {
     other.loadProject(data, 'C:/tmp/demo.mproj')
     expect(other.materials).toHaveLength(1)
     expect(other.people).toHaveLength(1)
+    expect(other.issuer).toBe('某某单位工会')
     expect(other.filePath).toBe('C:/tmp/demo.mproj')
     expect(other.dirty).toBe(false)
   })
@@ -629,5 +636,223 @@ describe('moveUnit 未分配池 ↔ 人员（回归：池中的件无法拖回�
     store.moveUnit(unitId, owner)
     expect(store.past.length).toBe(historyBefore)
     expect(store.activeAssignment[unitId]).toBe(owner)
+  })
+})
+
+describe('允许剩余 / 未分配池方案状态（回归：允许剩余生成后立即被判失效）', () => {
+  function setupSurplus(): ReturnType<typeof useProjectStore> {
+    const store = useProjectStore()
+    store.addMaterial('贵重物', 90, 1)
+    store.addMaterial('小件', 1, 10)
+    store.addPerson('张三')
+    store.addPerson('李四')
+    store.setAlgoPrefs({ allowSurplus: true })
+    store.generateAllocation('greedy')
+    return store
+  }
+
+  it('允许剩余生成的方案不失效，池中件被记录在 poolUnits', () => {
+    const store = setupSurplus()
+    expect(store.unassignedCount).toBe(1)
+    expect(store.isStale).toBe(false)
+    const surplus = store.units.find((u) => u.name === '贵重物')!.unitId
+    expect(store.activeScheme!.poolUnits).toEqual([surplus])
+  })
+
+  it('池中件拖给人员后从 poolUnits 移除，再拖回池恢复记录；撤销可还原两者', () => {
+    const store = setupSurplus()
+    const surplus = store.units.find((u) => u.name === '贵重物')!.unitId
+    const target = store.people[0].id
+    store.moveUnit(surplus, target)
+    expect(store.activeScheme!.poolUnits).toEqual([])
+    expect(store.unassignedCount).toBe(0)
+    expect(store.isStale).toBe(false)
+
+    store.moveUnit(surplus, null)
+    expect(store.activeScheme!.poolUnits).toEqual([surplus])
+    expect(store.unassignedCount).toBe(1)
+
+    store.undo()
+    expect(store.activeAssignment[surplus]).toBe(target)
+    expect(store.activeScheme!.poolUnits).toEqual([])
+  })
+
+  it('方案生成后新增物资仍判失效，撤销后恢复；删除池中物资也判失效', () => {
+    const store = setupSurplus()
+    store.addMaterial('新增', 5, 1)
+    expect(store.isStale).toBe(true)
+    store.undo()
+    expect(store.isStale).toBe(false)
+
+    const expensive = store.materials.find((m) => m.name === '贵重物')!
+    store.removeMaterial(expensive.id)
+    expect(store.isStale).toBe(true)
+  })
+
+  it('旧版方案（无 poolUnits 字段）有未分配件时保守判失效，全部分配则不失效', () => {
+    const base = {
+      version: 1,
+      materials: [{ id: 'm1', name: 'A', price: 5, quantity: 2 }],
+      people: [
+        { id: 'p1', name: '张三' },
+        { id: 'p2', name: '李四' }
+      ]
+    }
+    const store = useProjectStore()
+    store.loadProject(
+      {
+        ...base,
+        schemes: [
+          { id: 's1', name: '旧方案', createdAt: '', strategy: 'greedy', assignment: { 'm1#1': 'p1' } }
+        ],
+        activeSchemeId: 's1'
+      },
+      null
+    )
+    expect(store.activeScheme!.poolUnits).toBeUndefined()
+    expect(store.isStale).toBe(true)
+
+    store.loadProject(
+      {
+        ...base,
+        schemes: [
+          {
+            id: 's2',
+            name: '旧方案全覆盖',
+            createdAt: '',
+            strategy: 'greedy',
+            assignment: { 'm1#1': 'p1', 'm1#2': 'p2' }
+          }
+        ],
+        activeSchemeId: 's2'
+      },
+      null
+    )
+    expect(store.isStale).toBe(false)
+  })
+
+  it('清空当前方案后全部件进入池记录，不提示失效', () => {
+    const store = useProjectStore()
+    store.addMaterial('A', 5, 2)
+    store.addPerson('张三')
+    store.addPerson('李四')
+    store.generateAllocation('greedy')
+    store.clearActiveScheme()
+    expect(store.isStale).toBe(false)
+    expect(store.unassignedCount).toBe(2)
+    expect(store.activeScheme!.poolUnits).toEqual(store.units.map((u) => u.unitId))
+  })
+
+  it('方案列表存在但没有当前方案时统计为 null，而不是全 0 统计', () => {
+    const store = useProjectStore()
+    store.loadProject(
+      {
+        version: 1,
+        materials: [{ id: 'm1', name: 'A', price: 5, quantity: 1 }],
+        people: [{ id: 'p1', name: '张三' }],
+        schemes: [
+          {
+            id: 's1',
+            name: '方案1',
+            createdAt: '',
+            strategy: 'greedy',
+            assignment: { 'm1#1': 'p1' }
+          }
+        ],
+        activeSchemeId: null
+      },
+      null
+    )
+    expect(store.schemes).toHaveLength(1)
+    expect(store.activeScheme).toBeNull()
+    expect(store.stats).toBeNull()
+    expect(store.overDiffWarning).toBe(false)
+  })
+})
+
+describe('重新优化与人均上限（回归：允许剩余模式重优化把池外人员推过上限）', () => {
+  it('允许剩余模式下重新优化不会把任何人推过人均上限', () => {
+    const store = useProjectStore()
+    store.addMaterial('甲', 20, 2)
+    store.addMaterial('乙', 20, 1)
+    store.addMaterial('丙', 10, 1)
+    store.addPerson('张三')
+    store.addPerson('李四')
+    store.setAlgoPrefs({ allowSurplus: true })
+    store.generateAllocation('greedy')
+    const [p1, p2] = store.people
+    const unit = (name: string): string => store.units.find((u) => u.name === name)!.unitId
+    // 生成结果：张三 30（甲×1 + 丙）、李四 20（甲×1）、乙在池中；把乙拖给张三 → 50 / 20
+    expect(store.activeAssignment[unit('乙')]).toBeUndefined()
+    store.moveUnit(unit('乙'), p1.id)
+    expect(store.stats!.totals.map((t) => t.total)).toEqual([50, 20])
+
+    // 人均上限 70 / 2 = 35。把张三的 20 元件直接给李四会把李四推到 40（超限），
+    // 合法的最优操作是把丙(10) 给李四 → 张三 40 / 李四 30
+    expect(store.reoptimizeCurrent()).toBe(true)
+    const totals = store.stats!.totals
+    expect(totals.find((t) => t.personId === p2.id)!.total).toBeLessThanOrEqual(35 + 1e-9)
+    expect(totals.map((t) => t.total)).toEqual([40, 30])
+  })
+})
+
+describe('数据边界与导入清洗', () => {
+  it('单价上限：新增与编辑都拒绝超限或非有限值，导入清洗为两位小数并保证 id 唯一', () => {
+    const store = useProjectStore()
+    expect(() => store.addMaterial('A', 100_000_000, 1)).toThrow(/单价/)
+    expect(() => store.addMaterial('A', Number.POSITIVE_INFINITY, 1)).toThrow(/单价/)
+    store.addMaterial('A', 99_999_999, 1)
+    const id = store.materials[0].id
+    expect(() => store.updateMaterial(id, { price: 100_000_000 })).toThrow(/单价/)
+
+    store.newProject()
+    store.addImportedMaterials([
+      { id: 'x1', name: ' 本子 ', price: 12.345, quantity: 2 },
+      { id: 'x1', name: '笔', price: 3, quantity: 1 }
+    ])
+    expect(store.materials[0]).toMatchObject({ id: 'x1', name: '本子', price: 12.35, quantity: 2 })
+    expect(store.materials[1].id).not.toBe('x1')
+    expect(store.materials[1].name).toBe('笔')
+
+    const before = store.snapshot()
+    const past = store.past.length
+    expect(() =>
+      store.addImportedMaterials([{ id: 'x2', name: '坏', price: 1e308, quantity: 1 }])
+    ).toThrow(/单价/)
+    expect(store.snapshot()).toEqual(before)
+    expect(store.past).toHaveLength(past)
+  })
+
+  it('文本长度边界：超长名称拒绝、导入人员截断、设置项截断', () => {
+    const store = useProjectStore()
+    expect(() => store.addMaterial('x'.repeat(201), 1, 1)).toThrow(/200/)
+    expect(() => store.addPerson('张'.repeat(101))).toThrow(/100/)
+    store.addPerson('张三')
+    expect(() => store.renamePerson(store.people[0].id, '张'.repeat(101))).toThrow(/100/)
+    store.addImportedPeople(['李'.repeat(150), '王五'])
+    expect(store.people[1].name).toHaveLength(100)
+    expect(store.people[2].name).toBe('王五')
+
+    store.updateSettings({
+      title: 'T'.repeat(300),
+      issuer: 'I'.repeat(300),
+      remark: 'R'.repeat(800),
+      currency: '  USDDDDDDDDD  '
+    })
+    expect(store.title).toHaveLength(100)
+    expect(store.issuer).toHaveLength(100)
+    expect(store.remark).toHaveLength(500)
+    expect(store.currency).toBe('USDDDDDD')
+    // 撤销可还原制表单位（与其他设置一样进入撤销历史）
+    store.undo()
+    expect(store.issuer).toBe('')
+  })
+
+  it('默认文件名按码点截断，不产生半个 emoji（编码不抛 URIError）', () => {
+    const store = useProjectStore()
+    store.title = '😀'.repeat(80)
+    const name = store.defaultFileName
+    expect(() => encodeURIComponent(name)).not.toThrow()
+    expect(name.startsWith('😀'.repeat(60))).toBe(true)
   })
 })

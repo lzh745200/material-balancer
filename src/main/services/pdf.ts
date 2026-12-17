@@ -66,7 +66,16 @@ async function renderToHiddenWindow(html: string): Promise<RenderedPrint> {
     if (cleaned) return
     cleaned = true
     if (!win.isDestroyed()) win.destroy()
-    fs.promises.rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    // Windows 上窗口销毁后 Chromium 可能仍短暂占用临时文件，单次 rm 会失败并留下
+    // 一堆 mb-print-* 目录；这里失败后做几次退避重试，仍失败则放弃（不影响导出结果）
+    const remove = (attempt: number): void => {
+      fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {
+        if (attempt >= 4) return
+        const timer = setTimeout(() => remove(attempt + 1), 100 * (attempt + 1))
+        timer.unref?.()
+      })
+    }
+    remove(0)
   }
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
@@ -123,12 +132,13 @@ async function renderToHiddenWindow(html: string): Promise<RenderedPrint> {
   return { win, cleanup }
 }
 
-/** 生成 A4 PDF 字节流。pageNumbers 时附加「第 X 页 / 共 Y 页」页脚 */
+/** 生成 A4 横向 PDF 字节流。pageNumbers 时附加「第 X 页 / 共 Y 页」页脚 */
 export async function generatePdf(
   html: string,
   options: { pageNumbers?: boolean } = {}
 ): Promise<Buffer> {
-  // 页码模式由 Chromium 页眉/页脚承载，改用选项边距并清零 CSS @page 边距（二者不能叠加）
+  // 页码模式由 Chromium 页眉/页脚承载，改用选项边距并清零 CSS @page 边距（二者不能叠加）；
+  // 纸张方向在选项里显式指定为横向，与模板 CSS 的 @page size: A4 landscape 保持一致
   const override =
     options.pageNumbers === true ? '<style>@page { margin: 0; }</style>' : ''
   const { win, cleanup } = await renderToHiddenWindow(
@@ -136,13 +146,14 @@ export async function generatePdf(
   )
   try {
     if (options.pageNumbers === true) {
-      // 与模板 CSS @page 的 14mm/12mm 对齐；底部多留 4mm 给页脚
+      // 与模板 CSS @page 的 10mm/12mm 对齐；底部多留 4mm 给页脚
       const m = (v: number): number => v / 25.4
       return await win.webContents.printToPDF({
+        landscape: true,
         printBackground: true,
         pageSize: 'A4',
         preferCSSPageSize: false,
-        margins: { top: m(14), bottom: m(16), left: m(12), right: m(12) },
+        margins: { top: m(10), bottom: m(14), left: m(12), right: m(12) },
         displayHeaderFooter: true,
         headerTemplate: '<span></span>',
         footerTemplate:
@@ -150,6 +161,7 @@ export async function generatePdf(
           '第 <span class="pageNumber"></span> 页 / 共 <span class="totalPages"></span> 页</div>'
       })
     }
+    // 不开页码时完全采用模板 CSS 的 @page 设置（A4 横向 + 页边距），不再叠加选项边距
     return await win.webContents.printToPDF({
       printBackground: true,
       pageSize: 'A4',
@@ -161,12 +173,14 @@ export async function generatePdf(
   }
 }
 
-/** 调起系统打印对话框（复用同一份 A4 模板） */
+/** 调起系统打印对话框（复用同一份 A4 横向模板） */
 export async function printHtml(html: string): Promise<void> {
   const { win, cleanup } = await renderToHiddenWindow(html)
   try {
     await new Promise<void>((resolve, reject) => {
-      win.webContents.print({ silent: false, printBackground: true }, (success, reason) => {
+      win.webContents.print(
+        { silent: false, printBackground: true, landscape: true, pageSize: 'A4' },
+        (success, reason) => {
         if (success || reason === 'cancelled') {
           resolve()
           return

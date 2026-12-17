@@ -32,7 +32,8 @@ export function randomAssign(
 ): Record<string, string> {
   const restarts = options.restarts ?? 24
   if (personIds.length === 0 || units.length === 0) return {}
-  const rng = options.seed === undefined ? Math.random : mulberry32(options.seed)
+  const deterministic = options.seed !== undefined
+  const rng = deterministic ? mulberry32(options.seed!) : Math.random
 
   const shuffled = (): Unit[] => {
     const arr = [...units]
@@ -48,9 +49,10 @@ export function randomAssign(
   for (let r = 0; r < restarts; r++) {
     const cand = optimizeAssignment(greedyAssign(shuffled(), personIds), units, personIds, {
       maxPasses: 30,
-      // 用确定性的操作数预算替代墙钟：同一种子在慢机器上也能复现同一结果
+      // 用确定性的操作数预算替代墙钟：同一种子在慢机器上也能复现同一结果。
+      // 固定种子时彻底关闭墙钟止损（结果必须可复现）；未固定种子时保留 1.5s 止损保证响应。
       maxOps: 150_000,
-      timeBudgetMs: 1500
+      timeBudgetMs: deterministic ? Number.POSITIVE_INFINITY : 1500
     }).assignment
     const d = diffOf(cand)
     if (d < bestDiff - 1e-12) {

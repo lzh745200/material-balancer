@@ -25,13 +25,19 @@ export function useDraftAutosave(): void {
     // 仅在确有未保存修改时写崩溃恢复草稿；已保存则无需草稿，
     // 也消除「保存后仍有待发定时器把草稿写回」的竞态
     if (!store.dirty) return
-    window.api.saveDraft(payload()).then((res) => {
-      // 写失败不更新时间戳，状态栏就不会显示误导性的「已自动保存」
-      if (!res?.ok) return
-      const d = new Date()
-      const pad = (n: number) => String(n).padStart(2, '0')
-      store.draftSavedAt = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-    })
+    window.api
+      .saveDraft(payload())
+      .then((res) => {
+        // 写失败不更新时间戳，状态栏就不会显示误导性的「已自动保存」
+        if (!res?.ok) return
+        // 写入期间项目已保存/新建（草稿已被清理）时同样不显示时间戳
+        if (!store.dirty) return
+        const d = new Date()
+        const pad = (n: number) => String(n).padStart(2, '0')
+        store.draftSavedAt = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+      })
+      // IPC 异常（窗口关闭中、主进程拒绝等）不能变成未处理的 Promise rejection
+      .catch(() => undefined)
   }
 
   const onBeforeUnload = (e: BeforeUnloadEvent) => {

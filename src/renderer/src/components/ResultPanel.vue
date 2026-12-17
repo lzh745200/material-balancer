@@ -105,25 +105,28 @@ const store = useProjectStore()
 const { generate } = useGenerate()
 const showHistory = ref(false)
 
-const canGenerate = computed(() => store.people.length > 0 && store.materials.length > 0)
+const canGenerate = computed(
+  () => store.materials.length > 0 && store.people.some((p) => p.active !== false)
+)
 const strategyLabel = computed(() =>
   store.activeScheme ? `当前：${store.activeScheme.name} · ${STRATEGY_LABELS[store.activeScheme.strategy]}` : ''
 )
 const staleText = computed(() =>
   store.unassignedCount > 0
-    ? `当前方案未覆盖全部物资（${store.unassignedCount} 件未分配或指向已删除的人员/物资），统计与导出可能不准确，建议重新生成。`
-    : '当前方案引用了已不存在的物资件（如数量被调小），建议重新生成。'
+    ? `当前方案与物资清单不一致（${store.unassignedCount} 件尚未纳入方案：可能新增了物资/数量，或原分配指向已删除的人员），统计与导出可能不准确，建议重新生成。`
+    : '当前方案引用了已不存在的物资件或人员（如数量被调小、人员被删除），建议重新生成。'
 )
 const lockedCount = computed(() => store.activeScheme?.lockedUnits?.length ?? 0)
 
 /** 未分配的件（未进入方案，或指向已删除人员） */
-const unassignedUnits = computed<Unit[]>(() =>
-  store.units.filter((u) => {
-    const owner = store.activeAssignment[u.unitId]
-    if (!owner) return true
-    return !store.people.some((p) => p.id === owner)
+const unassignedUnits = computed<Unit[]>(() => {
+  const personIds = new Set(store.people.map((p) => p.id))
+  const assignment = store.activeAssignment
+  return store.units.filter((u) => {
+    const owner = assignment[u.unitId]
+    return !owner || !personIds.has(owner)
   })
-)
+})
 
 const money = (v: number) => formatMoney(v, store.currency)
 
@@ -214,6 +217,17 @@ function clearScheme(): void {
 }
 .chip {
   cursor: grab;
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+.chip :deep(.el-tag__content) {
+  white-space: normal;
 }
 .cards {
   flex: 1;

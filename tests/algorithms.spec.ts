@@ -140,6 +140,33 @@ describe('optimizeAssignment 局部优化', () => {
     expect(opt.improved).toBe(false)
   })
 
+  it('cap 选项：允许剩余模式重优化不会把目标人员推过人均上限', () => {
+    const units = expandUnits(mkMaterials([20, 20, 10, 20]))
+    const ids = mkPeople(2).map((p) => p.id)
+    // 张三 50（20+20+10）、李四 20；cap=35。
+    // 把张三的 20 元件给李四 → 30/40（差 10，但李四 40 超限）；
+    // 把张三的 10 元件给李四 → 40/30（差 10，李四 30 未超限）→ 必须选后者
+    const assignment = { 'm1#1': ids[0], 'm2#1': ids[0], 'm3#1': ids[0], 'm4#1': ids[1] }
+    const opt = optimizeAssignment(assignment, units, ids, { cap: 35 })
+    expect(opt.improved).toBe(true)
+    const totals = totalsOf(opt.assignment, units, mkPeople(2))
+    expect(totals).toEqual([40, 30])
+    expect(totals[1]).toBeLessThanOrEqual(35 + 1e-9)
+
+    // 不加 cap 时（旧行为）会选先枚举到的 20 元件移动，把李四推到 40
+    const noCap = optimizeAssignment(assignment, units, ids)
+    expect(totalsOf(noCap.assignment, units, mkPeople(2))).toEqual([30, 40])
+  })
+
+  it('timeBudgetMs 为 Infinity 时关闭墙钟止损并正常完成（固定种子随机模式）', () => {
+    const units = expandUnits(mkMaterials([3, 3, 2, 2, 2]))
+    const ids = mkPeople(2).map((p) => p.id)
+    const greedy = greedyAssign(units, ids)
+    const opt = optimizeAssignment(greedy, units, ids, { timeBudgetMs: Number.POSITIVE_INFINITY })
+    expect(opt.improved).toBe(true)
+    expect(totalsOf(opt.assignment, units, mkPeople(2))).toEqual([6, 6])
+  })
+
   it('500 件规模下两次运行结果完全一致（确定性预算）', () => {
     const rng = mulberry32(7)
     const materials = mkMaterials(Array.from({ length: 500 }, () => Math.floor(rng() * 1000) + 1))

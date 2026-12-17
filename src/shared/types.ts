@@ -39,6 +39,12 @@ export interface AllocationScheme {
   strategy: Strategy
   /** unitId -> personId（按拆分件存储，unitId 规则见 UNIT_ID） */
   assignment: Record<string, string>
+  /**
+   * 明确留在未分配池的件（与 assignment 互补，仅「允许剩余」或手动拖回池时存在）。
+   * 用于区分「方案有意不分配的件」与「方案生成后才新增、尚未纳入方案的件」。
+   * 旧版项目文件缺省该字段：此时任何未分配件都按失效处理（保守兼容）。
+   */
+  poolUnits?: string[]
   /** 手动锁定的件：重新优化时保持不变 */
   lockedUnits?: string[]
 }
@@ -47,6 +53,8 @@ export interface AllocationScheme {
 export interface ProjectFile {
   version: 1
   title: string
+  /** 制表单位：显示在发放表左上方（留空则打印为手写横线） */
+  issuer: string
   remark: string
   /** 货币显示符号，如 "¥" "$" */
   currency: string
@@ -69,6 +77,25 @@ export interface Unit {
 
 /** 拆分件数量上限（性能护栏） */
 export const MAX_UNITS = 5000
+
+/** 人员数量上限（性能护栏） */
+export const MAX_PEOPLE = 200
+/** 方案历史上限 */
+export const MAX_SCHEMES = 30
+
+/**
+ * 单价上限（与界面输入上限一致）。
+ * 超过该值时 price × quantity 或金额求和会出现浮点尾差甚至 Infinity，
+ * 而 JSON.stringify(Infinity) 会变成 null，导致保存后的项目丢失该物资。
+ */
+export const MAX_PRICE = 99_999_999
+
+/** 文本长度上限：外部项目 / 导入文件可能携带超长文本，统一截断避免拖慢界面与打印 */
+export const MAX_MATERIAL_NAME = 200
+export const MAX_PERSON_NAME = 100
+export const MAX_TITLE = 100
+export const MAX_REMARK = 500
+export const MAX_CURRENCY = 8
 
 /* ---------------- IPC 结果类型 ---------------- */
 

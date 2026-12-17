@@ -93,7 +93,9 @@ const store = useProjectStore()
 const actions = useProjectActions()
 const showSettings = ref(false)
 
-const canGenerate = computed(() => store.people.length > 0 && store.materials.length > 0)
+const canGenerate = computed(
+  () => store.materials.length > 0 && store.people.some((p) => p.active !== false)
+)
 
 const recents = ref<string[]>([])
 

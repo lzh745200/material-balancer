@@ -33,7 +33,14 @@ const api: Api = {
     ipcRenderer.on(IPC.MenuAction, listener)
     return () => ipcRenderer.removeListener(IPC.MenuAction, listener)
   },
-  pathForFile: (file) => webUtils.getPathForFile(file)
+  pathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file)
+    } catch {
+      // 非真实磁盘文件（脚本构造的 File 等）没有路径，返回空串由调用方忽略
+      return ''
+    }
+  }
 }
 
 contextBridge.exposeInMainWorld('api', api)

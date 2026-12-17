@@ -75,7 +75,7 @@ function arrow(s, x, y, w, color = PRIMARY) {
   s.addText("把每一份物资，都分得明明白白", { x: 0, y: 2.72, w: W, h: 0.5, fontSize: 20, fontFace: F, color: PRIM_SOFT, align: "center", charSpacing: 2, margin: 0 });
   s.addText("系统介绍 · 从功能到架构", { x: 0, y: 4.55, w: W, h: 0.4, fontSize: 16, fontFace: F, color: PRIM_SOFT, align: "center", margin: 0 });
   s.addShape(p.shapes.ROUNDED_RECTANGLE, { x: 5.99, y: 5.15, w: 1.35, h: 0.46, fill: { color: "12574F" }, rectRadius: 0.23, line: { type: "none" } });
-  s.addText("v1.1.4", { x: 5.99, y: 5.15, w: 1.35, h: 0.46, fontSize: 15, bold: true, fontFace: F, color: WHITE, align: "center", valign: "middle", margin: 0 });
+  s.addText("v1.1.5", { x: 5.99, y: 5.15, w: 1.35, h: 0.46, fontSize: 15, bold: true, fontFace: F, color: WHITE, align: "center", valign: "middle", margin: 0 });
   s.addText("完全离线 · Windows x64 / 麒麟 V10 x64、ARM64", { x: 0, y: 6.55, w: W, h: 0.35, fontSize: 13, fontFace: F, color: PRIM_SOFT, align: "center", margin: 0 });
   s.addNotes("开场：一句话定位——把一份物资清单尽量公平地分给一群人，并生成可打印的 A4 签收表。强调完全离线。");
 })();
@@ -191,7 +191,7 @@ divider("01", "项目概述", ["项目定位", "解决的问题", "核心特性"
   stat(s, M, 4.55, 3.9, "2", "平台安装包（Win x64 / 麒麟 ARM64）");
   stat(s, 4.72, 4.55, 3.9, "100%", "离线运行，数据不出本机");
   stat(s, 8.88, 4.55, 3.9, "50", "步撤销 / 重做");
-  s.addText("数据来源：vitest 实测与 GitHub Actions CI（2026-12，v1.1.4）", { x: M, y: 6.55, w: 9, h: 0.32, fontSize: 12, fontFace: F, color: MUTED, margin: 0 });
+  s.addText("数据来源：vitest 实测与 GitHub Actions CI（2026-12，v1.1.5）", { x: M, y: 6.55, w: 9, h: 0.32, fontSize: 12, fontFace: F, color: MUTED, margin: 0 });
 })();
 
 /* =============== 8 章节页 02 =============== */
@@ -593,9 +593,9 @@ divider("03", "导入导出与打印", ["格式容错", "数据安检", "Excel /
   const s = slide();
   header(s, "EXPORT", "一次分配，三种出口");
   const cards3 = [
-    ["A4 PDF", ["printToPDF 原生渲染", "内置思源黑体，跨平台一致", "页脚页码可选「第 X 页 / 共 Y 页」", "直接发送存档 / 打印"], true],
+    ["A4 横向 PDF", ["printToPDF 原生渲染", "六列发放表 + 全边框 + 姓名合并", "每页重复表头，页码可选", "直接发送存档 / 打印"], true],
     ["Excel 双表", ["「分配明细」逐人逐件", "「按人汇总」件数 + 总价值", "打开即可二次加工", "适合财务对账"], false],
-    ["CSV 明细", ["UTF-8 BOM，Excel 直开不乱码", "同一物资合并为数量", "防公式注入（= 开头转义）", "通用性最强的交换格式"], false]
+    ["CSV 明细", ["UTF-8 BOM，Excel 直开不乱码", "与发放表同六列，姓名不重复", "防公式注入（= 开头转义）", "通用性最强的交换格式"], false]
   ];
   cards3.forEach(([t, pts, hl], i) => {
     const x = M + i * 4.18;
@@ -609,43 +609,64 @@ divider("03", "导入导出与打印", ["格式容错", "数据安检", "Excel /
 /* =============== 26 A4 打印模板 =============== */
 (() => {
   const s = slide();
-  header(s, "PRINT 1/2", "A4 签字表格：为「签字」这一刻设计");
-  // 表头
-  const cols = ["序号", "姓名", "物资名称", "单价", "数量", "小计", "总价值", "签字栏"];
-  const cw = [0.75, 1.15, 3.3, 1.15, 0.95, 1.3, 1.5, 2.13];
+  header(s, "PRINT 1/2", "A4 横向发放表：为「签字」这一刻设计");
+  // 制表单位（左）/ 制表时间（右）
+  s.addText("制表单位：某某单位工会", { x: M, y: 1.48, w: 5, h: 0.3, fontSize: 11.5, fontFace: F, color: TEXT, margin: 0 });
+  s.addText("制表时间：2026-12-17 21:40", { x: W - M - 3.6, y: 1.48, w: 3.6, h: 0.3, fontSize: 11.5, fontFace: F, color: TEXT, align: "right", margin: 0 });
+  // 表头：物资名称 / 姓名 / 单价 / 总价 / 签领 / 备注
+  const cols = ["物资名称", "姓名", "单价", "总价", "签领", "备注"];
+  const cw = [3.5, 1.5, 1.5, 1.5, 2.0, 2.23];
   let cx = M;
   cols.forEach((c, i) => {
-    s.addShape(p.shapes.RECTANGLE, { x: cx, y: 1.9, w: cw[i], h: 0.5, fill: { color: i === 7 ? ACCENT : PRIMARY }, line: { color: WHITE, width: 1 } });
-    s.addText(c, { x: cx, y: 1.9, w: cw[i], h: 0.5, fontSize: 13, bold: true, fontFace: F, color: WHITE, align: "center", valign: "middle", margin: 0 });
+    s.addShape(p.shapes.RECTANGLE, { x: cx, y: 1.88, w: cw[i], h: 0.46, fill: { color: i >= 4 ? ACCENT : PRIMARY }, line: { color: WHITE, width: 1 } });
+    s.addText(c, { x: cx, y: 1.88, w: cw[i], h: 0.46, fontSize: 12.5, bold: true, fontFace: F, color: WHITE, align: "center", valign: "middle", margin: 0 });
     cx += cw[i];
   });
-  // 数据行示意（张三 2 行合并）
-  s.addShape(p.shapes.RECTANGLE, { x: M, y: 2.4, w: 0.75, h: 1.0, fill: { color: WHITE }, line: { color: "B9C6C4", width: 1 } });
-  s.addText("1", { x: M, y: 2.4, w: 0.75, h: 1.0, fontSize: 13, fontFace: F, color: TEXT, align: "center", valign: "middle", margin: 0 });
-  s.addShape(p.shapes.RECTANGLE, { x: M + 0.75, y: 2.4, w: 1.15, h: 1.0, fill: { color: WHITE }, line: { color: "B9C6C4", width: 1 } });
-  s.addText("张三", { x: M + 0.75, y: 2.4, w: 1.15, h: 1.0, fontSize: 13, bold: true, fontFace: F, color: TEXT, align: "center", valign: "middle", margin: 0 });
-  [["笔记本 ×2", "¥5", "2", "¥10"], ["钢笔 ×1", "¥3", "1", "¥3"]].forEach((r, ri) => {
-    let rx = M + 1.9;
+  const rowH = 0.44;
+  const top = 2.34;
+  // 张三：2 项物资（姓名 / 签领 / 备注纵向合并，姓名只出现一次）
+  s.addShape(p.shapes.RECTANGLE, { x: M, y: top, w: cw[0], h: rowH * 2, fill: { color: WHITE }, line: { color: "9FB3B0", width: 1 } });
+  s.addText("笔记本 ×2", { x: M + 0.1, y: top, w: cw[0] - 0.2, h: rowH, fontSize: 11.5, fontFace: F, color: TEXT, valign: "middle", margin: 0 });
+  s.addText("钢笔 ×1", { x: M + 0.1, y: top + rowH, w: cw[0] - 0.2, h: rowH, fontSize: 11.5, fontFace: F, color: TEXT, valign: "middle", margin: 0 });
+  s.addShape(p.shapes.RECTANGLE, { x: M + cw[0], y: top, w: cw[1], h: rowH * 2, fill: { color: WHITE }, line: { color: "9FB3B0", width: 1 } });
+  s.addText("张三", { x: M + cw[0], y: top, w: cw[1], h: rowH * 2, fontSize: 12, bold: true, fontFace: F, color: TEXT, align: "center", valign: "middle", margin: 0 });
+  [["¥5.00", "¥10.00"], ["¥3.00", "¥3.00"]].forEach((r, ri) => {
+    let rx = M + cw[0] + cw[1];
     r.forEach((cval, ci) => {
-      s.addShape(p.shapes.RECTANGLE, { x: rx, y: 2.4 + ri * 0.5, w: cw[ci + 2], h: 0.5, fill: { color: WHITE }, line: { color: "B9C6C4", width: 1 } });
-      s.addText(cval, { x: rx, y: 2.4 + ri * 0.5, w: cw[ci + 2], h: 0.5, fontSize: 12, fontFace: F, color: TEXT, align: "center", valign: "middle", margin: 0 });
+      s.addShape(p.shapes.RECTANGLE, { x: rx, y: top + ri * rowH, w: cw[ci + 2], h: rowH, fill: { color: WHITE }, line: { color: "9FB3B0", width: 1 } });
+      s.addText(cval, { x: rx, y: top + ri * rowH, w: cw[ci + 2], h: rowH, fontSize: 11.5, fontFace: F, color: TEXT, align: "right", valign: "middle", margin: 0 });
       rx += cw[ci + 2];
     });
   });
-  // 总价值+签字 合并单元格
-  s.addShape(p.shapes.RECTANGLE, { x: M + 8.6, y: 2.4, w: 1.5, h: 1.0, fill: { color: PANEL }, line: { color: "B9C6C4", width: 1 } });
-  s.addText("¥13", { x: M + 8.6, y: 2.4, w: 1.5, h: 1.0, fontSize: 13, bold: true, fontFace: F, color: TEXT, align: "center", valign: "middle", margin: 0 });
-  s.addShape(p.shapes.RECTANGLE, { x: M + 10.1, y: 2.4, w: 2.13, h: 1.0, fill: { color: PANEL }, line: { color: "B9C6C4", width: 1 } });
-  s.addText("（签名区）", { x: M + 10.1, y: 2.4, w: 2.13, h: 1.0, fontSize: 12, fontFace: F, color: MUTED, align: "center", valign: "middle", margin: 0 });
-  // 脚注
-  s.addText("页脚：发放人签字 ____   监发人签字 ____   日期 ____ 年 __ 月 __ 日", { x: M, y: 3.75, w: 12.2, h: 0.4, fontSize: 13.5, fontFace: F, color: MUTED, margin: 0 });
+  const signX = M + cw[0] + cw[1] + cw[2] + cw[3];
+  s.addShape(p.shapes.RECTANGLE, { x: signX, y: top, w: cw[4], h: rowH * 2, fill: { color: PANEL }, line: { color: "9FB3B0", width: 1 } });
+  s.addText("（签领）", { x: signX, y: top, w: cw[4], h: rowH * 2, fontSize: 11, fontFace: F, color: MUTED, align: "center", valign: "middle", margin: 0 });
+  s.addShape(p.shapes.RECTANGLE, { x: signX + cw[4], y: top, w: cw[5], h: rowH * 2, fill: { color: PANEL }, line: { color: "9FB3B0", width: 1 } });
+  s.addText("（备注）", { x: signX + cw[4], y: top, w: cw[5], h: rowH * 2, fontSize: 11, fontFace: F, color: MUTED, align: "center", valign: "middle", margin: 0 });
+  // 李四：1 项物资
+  const top2 = top + rowH * 2;
+  ["笔记本 ×1", "李四", "¥5.00", "¥5.00", "", ""].forEach((cval, ci) => {
+    const x = M + cw.slice(0, ci).reduce((a, b) => a + b, 0);
+    s.addShape(p.shapes.RECTANGLE, { x, y: top2, w: cw[ci], h: rowH, fill: { color: WHITE }, line: { color: "9FB3B0", width: 1 } });
+    if (cval) s.addText(cval, { x, y: top2, w: cw[ci], h: rowH, fontSize: 11.5, fontFace: F, color: TEXT, align: ci >= 2 && ci <= 3 ? "right" : ci === 1 ? "center" : "left", valign: "middle", margin: 0 });
+  });
+  // 合计行
+  const top3 = top2 + rowH;
+  s.addShape(p.shapes.RECTANGLE, { x: M, y: top3, w: cw[0] + cw[1], h: rowH, fill: { color: PANEL_DEEP }, line: { color: "9FB3B0", width: 1 } });
+  s.addText("合计（2 人 / 4 件）", { x: M + 0.1, y: top3, w: cw[0] + cw[1] - 0.2, h: rowH, fontSize: 11.5, bold: true, fontFace: F, color: TEXT, valign: "middle", margin: 0 });
+  ["—", "¥18.00", "", ""].forEach((cval, ci) => {
+    const x = M + cw.slice(0, ci + 2).reduce((a, b) => a + b, 0);
+    s.addShape(p.shapes.RECTANGLE, { x, y: top3, w: cw[ci + 2], h: rowH, fill: { color: PANEL_DEEP }, line: { color: "9FB3B0", width: 1 } });
+    if (cval) s.addText(cval, { x, y: top3, w: cw[ci + 2], h: rowH, fontSize: 11.5, bold: true, fontFace: F, color: TEXT, align: ci === 1 ? "right" : "center", valign: "middle", margin: 0 });
+  });
+  s.addText("页脚：发放人（签字）________   监发人（签字）________   ·   长物资名称自动换行完整显示", { x: M, y: 4.0, w: 12.2, h: 0.35, fontSize: 12, fontFace: F, color: MUTED, margin: 0 });
   const pts = [
-    ["同人多件自动合并", "「笔记本 ×2」占一行，数量、小计自动算"],
-    ["一人一块", "序号 / 姓名 / 总价值 / 签字栏纵向合并，签字归属一目了然"],
-    ["标题与备注", "「年会物资领取表」等自定义标题 + 备注显示在表头下方"]
+    ["A4 横向 · 全边框", "固定列宽、行距列距适中，导出 PDF 即可直接打印"],
+    ["姓名只出现一次", "同一人多项物资：姓名 / 签领 / 备注纵向合并，杜绝姓名重复"],
+    ["标题与制表信息", "标题居中；制表单位居左、制表时间居右；每项物资必填单价"]
   ];
   pts.forEach(([t, d], i) => {
-    const y = 4.45 + i * 0.78;
+    const y = 4.6 + i * 0.78;
     s.addText(t, { x: M, y: y, w: 3.2, h: 0.4, fontSize: 14.5, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
     s.addText(d, { x: 3.9, y: y + 0.03, w: 8.8, h: 0.4, fontSize: 13.5, fontFace: F, color: TEXT, margin: 0 });
   });
@@ -654,28 +675,28 @@ divider("03", "导入导出与打印", ["格式容错", "数据安检", "Excel /
 /* =============== 27 打印分页保护 =============== */
 (() => {
   const s = slide();
-  header(s, "PRINT 2/2", "跨页不断链：50 人也能放心打印");
-  // 两页示意
+  header(s, "PRINT 2/2", "跨页不断链：每页重复表头，人员块不拆散");
   const page = (x, title) => {
     s.addShape(p.shapes.ROUNDED_RECTANGLE, { x, y: 1.9, w: 5.6, h: 4.3, fill: { color: WHITE }, rectRadius: 0.06, line: { color: "C9D6D4", width: 1.5 }, shadow: shadow() });
     s.addText(title, { x: x + 0.2, y: 2.0, w: 5.2, h: 0.32, fontSize: 12, fontFace: F, color: MUTED, margin: 0 });
   };
   page(M, "第 1 页"); page(7.18, "第 2 页");
-  s.addShape(p.shapes.RECTANGLE, { x: 0.85, y: 2.45, w: 5.0, h: 1.5, fill: { color: PANEL_DEEP }, line: { type: "none" } });
-  s.addText("张三的 3 件（小块）", { x: 1.0, y: 2.55, w: 4.6, h: 0.35, fontSize: 13, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
-  s.addText("整块禁止跨页：姓名、总价值、签字栏绝不身首异处", { x: 1.0, y: 2.95, w: 4.6, h: 0.7, fontSize: 12, fontFace: F, color: TEXT, margin: 0 });
-  s.addShape(p.shapes.RECTANGLE, { x: 0.85, y: 4.15, w: 5.0, h: 1.9, fill: { color: PANEL }, line: { type: "none" } });
-  s.addText("王五的 15 件（大块）", { x: 1.0, y: 4.25, w: 4.6, h: 0.35, fontSize: 13, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
-  s.addText("块太大允许分页……", { x: 1.0, y: 4.65, w: 4.6, h: 0.4, fontSize: 12, fontFace: F, color: TEXT, margin: 0 });
-  // 页2
-  s.addShape(p.shapes.RECTANGLE, { x: 7.48, y: 2.45, w: 5.0, h: 0.55, fill: { color: PRIMARY }, line: { type: "none" } });
-  s.addText("表头自动重复（序号/姓名/…/签字栏）", { x: 7.62, y: 2.45, w: 4.7, h: 0.55, fontSize: 12.5, bold: true, fontFace: F, color: WHITE, valign: "middle", margin: 0 });
-  [1, 2, 3].forEach((k) => {
-    s.addShape(p.shapes.RECTANGLE, { x: 7.48, y: 3.2 + k * 0.62, w: 5.0, h: 0.5, fill: { color: PANEL }, line: { color: "DCE7E5", width: 1 } });
-    s.addText("王五", { x: 7.6, y: 3.2 + k * 0.62, w: 0.9, h: 0.5, fontSize: 12, fontFace: F, color: "8AA19D", valign: "middle", margin: 0 });
-    s.addText(`续页第 ${k} 件 · 姓名淡色重复`, { x: 8.6, y: 3.2 + k * 0.62, w: 3.8, h: 0.5, fontSize: 12, fontFace: F, color: TEXT, valign: "middle", margin: 0 });
-  });
-  s.addText("小块（≤14 行）整块不跨页；大块续页每行重复姓名（淡色），页脚自动加页码。", { x: M, y: 6.45, w: 12.2, h: 0.4, fontSize: 14, bold: true, fontFace: F, color: "B45309", margin: 0 });
+  // 第 1 页：表头 + 张三块 + 王五块（大块拆出续块）
+  s.addShape(p.shapes.RECTANGLE, { x: 0.85, y: 2.42, w: 5.0, h: 0.42, fill: { color: PRIMARY }, line: { type: "none" } });
+  s.addText("表头：物资名称 / 姓名 / 单价 / 总价 / 签领 / 备注", { x: 0.95, y: 2.42, w: 4.8, h: 0.42, fontSize: 10.5, bold: true, fontFace: F, color: WHITE, valign: "middle", margin: 0 });
+  s.addShape(p.shapes.RECTANGLE, { x: 0.85, y: 2.9, w: 5.0, h: 1.25, fill: { color: PANEL_DEEP }, line: { type: "none" } });
+  s.addText("张三的 3 项物资（小块）", { x: 1.0, y: 3.0, w: 4.6, h: 0.35, fontSize: 13, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
+  s.addText("整块禁止跨页：姓名只出现一次，签领 / 备注纵向合并", { x: 1.0, y: 3.4, w: 4.6, h: 0.6, fontSize: 12, fontFace: F, color: TEXT, margin: 0 });
+  s.addShape(p.shapes.RECTANGLE, { x: 0.85, y: 4.3, w: 5.0, h: 1.5, fill: { color: PANEL }, line: { type: "none" } });
+  s.addText("王五的 15 项物资（大块）", { x: 1.0, y: 4.4, w: 4.6, h: 0.35, fontSize: 13, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
+  s.addText("超过 14 行自动分块：14 行留在本页，其余移到下一页并标注（续）", { x: 1.0, y: 4.8, w: 4.6, h: 0.8, fontSize: 12, fontFace: F, color: TEXT, margin: 0 });
+  // 第 2 页：表头自动重复
+  s.addShape(p.shapes.RECTANGLE, { x: 7.48, y: 2.42, w: 5.0, h: 0.42, fill: { color: PRIMARY }, line: { type: "none" } });
+  s.addText("表头自动重复（物资名称 / 姓名 / 单价 / 总价 / 签领 / 备注）", { x: 7.58, y: 2.42, w: 4.8, h: 0.42, fontSize: 10.5, bold: true, fontFace: F, color: WHITE, valign: "middle", margin: 0 });
+  s.addShape(p.shapes.RECTANGLE, { x: 7.48, y: 2.9, w: 5.0, h: 2.9, fill: { color: PANEL }, line: { type: "none" } });
+  s.addText("王五（续）", { x: 7.6, y: 3.0, w: 4.8, h: 0.35, fontSize: 13, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
+  s.addText("续页块姓名只标注一次「（续）」，不在每一行重复姓名；\n表头每页自动重复，块内单元格不跨页截断；\nPDF 可在页脚附加「第 X 页 / 共 Y 页」。", { x: 7.6, y: 3.45, w: 4.75, h: 1.9, fontSize: 12, fontFace: F, color: TEXT, margin: 0 });
+  s.addText("每页重复表头；人员块不跨页；大块自动分块并标注（续）；导出即打印。", { x: M, y: 6.45, w: 12.2, h: 0.4, fontSize: 14, bold: true, fontFace: F, color: "B45309", margin: 0 });
 })();
 
 /* =============== 28 章节页 04 =============== */
@@ -693,7 +714,7 @@ divider("04", "技术架构", ["三进程模型", "数据流动", "确定性设�
     ["SheetJS (xlsx)", "Excel 读写", "辅"],
     ["PapaParse", "CSV 解析", "辅"],
     ["iconv-lite", "GBK 等编码识别", "辅"],
-    ["Vitest", "86 个自动化测试", "辅"]
+    ["Vitest", "169 个自动化测试", "辅"]
   ];
   stack.forEach(([t, d, tag], i) => {
     const col = i % 2, row = Math.floor(i / 2);
@@ -866,11 +887,11 @@ divider("04", "技术架构", ["三进程模型", "数据流动", "确定性设�
 /* =============== 35 质量保障（图表页） =============== */
 (() => {
   const s = slide();
-  header(s, "QUALITY", "质量保障：140 个测试组成的安全网");
+  header(s, "QUALITY", "质量保障：169 个测试组成的安全网");
   s.addChart(p.charts.BAR, [{
     name: "测试用例数",
     labels: ["算法", "导入/导出 IO", "数据仓库 store", "主进程/IPC", "安全校验", "安装器", "界面组件"],
-    values: [23, 47, 40, 13, 4, 7, 6]
+    values: [25, 61, 50, 15, 4, 7, 7]
   }], {
     x: M, y: 1.95, w: 6.6, h: 4.3, barDir: "col",
     chartColors: ["0F766E", "F59E0B", "14A89C", "8FD4CD", "2563EB", "7C3AED", "DB2777"],
@@ -890,7 +911,7 @@ divider("04", "技术架构", ["三进程模型", "数据流动", "确定性设�
     s.addText(t, { x: 7.55, y: y, w: 5.2, h: 0.4, fontSize: 15.5, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
     s.addText(d, { x: 7.55, y: y + 0.4, w: 5.2, h: 0.42, fontSize: 12.5, fontFace: F, color: MUTED, margin: 0 });
   });
-  s.addText("数据来源：vitest 运行报告（2026-08，v1.1.0）", { x: M, y: 6.45, w: 8, h: 0.32, fontSize: 12, fontFace: F, color: MUTED, margin: 0 });
+  s.addText("数据来源：vitest 运行报告（2026-12，v1.1.5）", { x: M, y: 6.45, w: 8, h: 0.32, fontSize: 12, fontFace: F, color: MUTED, margin: 0 });
 })();
 
 /* =============== 36 CI/CD =============== */
@@ -898,7 +919,7 @@ divider("04", "技术架构", ["三进程模型", "数据流动", "确定性设�
   const s = slide();
   header(s, "CI/CD", "从 git push 到安装包，全程无人值守");
   // 第一行：门禁
-  const gate = ["git push", "ESLint 检查", "类型检查", "86 个测试"];
+  const gate = ["git push", "ESLint 检查", "类型检查", "169 个测试"];
   gate.forEach((t, i) => {
     const x = M + i * 3.15;
     s.addShape(p.shapes.ROUNDED_RECTANGLE, { x, y: 2.0, w: 2.6, h: 0.85, fill: { color: i === 0 ? "37544F" : PRIMARY }, rectRadius: 0.09, line: { type: "none" } });
@@ -945,7 +966,7 @@ divider("04", "技术架构", ["三进程模型", "数据流动", "确定性设�
     ["src/preload/", "传话筒：window.api 白名单"],
     ["src/renderer/", "界面 + 算法 + 仓库 + 导出"],
     ["src/shared/", "两边的契约：类型 + 安检"],
-    ["tests/", "86 个用例的安全网"]
+    ["tests/", "169 个用例的安全网"]
   ];
   dirs.forEach(([t, d], i) => {
     const y = 1.95 + i * 0.88;
@@ -1030,7 +1051,7 @@ divider("05", "使用指南与展望", ["五步上手", "快捷键", "性能指�
   const ver = [
     ["v1.0.0", "2025-08", "三策略 · 打印导出 · 项目文件 · 撤销重做", false],
     ["v1.1.3", "2026-11", "麒麟一键安装 .run · GLIBC 2.25 Linux 运行时 · 安装自检与回滚 · x64/ARM64 双架构", false],
-    ["v1.1.4（当前）", "2026-12", "全模块审计修复 · 升级回滚与失败清理 · PDF 渲染自检 · 导出与安装回归验收", true],
+    ["v1.1.5（当前）", "2026-12", "全模块审计修复 · A4 横向发放表重设计 · 长名称完整显示 · 升级回滚与安装自检", true],
     ["未来", "—", "打印预览与边距配置 · 代码签名 · 界面主题", false]
   ];
   ver.forEach(([t, d, desc, cur], i) => {
@@ -1042,8 +1063,8 @@ divider("05", "使用指南与展望", ["五步上手", "快捷键", "性能指�
   });
   card(s, M, 5.4, 12.23, 1.15, PANEL);
   s.addText([
-    { text: "v1.1.4 全面核查修复（节选）：", options: { bold: true, color: PRIMARY, breakLine: true } },
-    { text: "超限项目拒绝而非静默截断 · 文件名清洗 · 导出写盘与 PDF 字体等待加固 · 打印会话不再泄漏 · 升级回滚 / 失败清理 / 卸载作用域 · 140 项测试与安装器验收", options: { color: TEXT } }
+    { text: "v1.1.5 更新（节选）：", options: { bold: true, color: PRIMARY, breakLine: true } },
+    { text: "A4 横向六列发放表（制表单位 / 制表时间、全边框、姓名合并、每页重复表头）· 长名称录入完整显示 · 允许剩余 / 重优化 / 导入清洗等全模块审计修复 · 169 项测试与安装器验收", options: { color: TEXT } }
   ], { x: 0.9, y: 5.4, w: 11.6, h: 1.15, fontSize: 13.5, fontFace: F, paraSpaceAfter: 5, valign: "middle", margin: 0 });
 })();
 
@@ -1056,7 +1077,7 @@ divider("05", "使用指南与展望", ["五步上手", "快捷键", "性能指�
   s.addShape(p.shapes.OVAL, { x: 8.68, y: 4.28, w: 0.68, h: 0.68, fill: { color: PRIM_MID }, line: { type: "none" } });
   s.addText("谢谢观看", { x: 0, y: 2.0, w: W, h: 1.0, fontSize: 50, bold: true, fontFace: F, color: WHITE, align: "center", charSpacing: 6, margin: 0 });
   s.addText("愿每一次发放，都分得明明白白", { x: 0, y: 3.1, w: W, h: 0.5, fontSize: 18, fontFace: F, color: PRIM_SOFT, align: "center", margin: 0 });
-  s.addText("github.com/lzh745200/material-balancer   ·   v1.1.4   ·   MIT License",
+  s.addText("github.com/lzh745200/material-balancer   ·   v1.1.5   ·   MIT License",
     { x: 0, y: 5.55, w: W, h: 0.4, fontSize: 14, fontFace: F, color: PRIM_SOFT, align: "center", margin: 0 });
 })();
 

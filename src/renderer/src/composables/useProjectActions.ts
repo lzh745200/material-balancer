@@ -143,9 +143,13 @@ export function useProjectActions() {
 
   /** 导入结果入 store（对话框与拖拽共用） */
   function applyImportMaterials(res: ImportMaterialsResult): void {
+    const warnings = (res.warnings ?? []).slice(0, 3)
     if (res.materials.length === 0) {
+      // 没有任何有效数据时同样要展示解析提示（例如整个工作表超限被跳过），
+      // 否则用户只看到一句笼统的格式说明，无从定位问题
+      for (const w of warnings) ElMessage.warning(`解析提示：${w}`)
       ElMessage.warning(
-        '未解析到有效数据。CSV 需要「名称,单价,数量」列（有表头或无表头均可），数量列可省略（默认 1）。'
+        `未解析到有效数据${res.skipped > 0 ? `（跳过 ${res.skipped} 行无效数据）` : ''}。CSV 需要「名称,单价,数量」列（有表头或无表头均可），数量列可省略（默认 1）。`
       )
       return
     }
@@ -166,7 +170,7 @@ export function useProjectActions() {
     ElMessage.success(
       `已导入 ${res.materials.length} 种物资${res.skipped > 0 ? `，跳过 ${res.skipped} 行无效数据` : ''}`
     )
-    for (const w of (res.warnings ?? []).slice(0, 3)) ElMessage.warning(`解析提示：${w}`)
+    for (const w of warnings) ElMessage.warning(`解析提示：${w}`)
   }
 
   function applyImportPeople(res: ImportPeopleResult): void {
@@ -174,7 +178,7 @@ export function useProjectActions() {
       for (const w of (res.warnings ?? []).slice(0, 3)) ElMessage.warning(`解析提示：${w}`)
       ElMessage.warning(
         res.warnings?.length
-          ? '人员文件存在格式错误，已取消导入。请检查未闭合的引号后重试。'
+          ? '人员文件解析存在问题，未导入任何姓名。请根据上方提示检查文件格式后重试。'
           : '未解析到有效姓名。请确保文件每行一个姓名。'
       )
       return
@@ -250,19 +254,35 @@ export function useProjectActions() {
     return store.units.filter((u) => excluded.has(scheme.assignment[u.unitId])).length
   }
 
+  /** 当前方案 + 参与人员 → 打印/导出行数据（PDF / Excel / CSV 共用同一口径） */
+  function buildRows() {
+    return buildPersonRows(
+      store.people.filter((p) => p.active !== false),
+      store.units,
+      store.activeScheme!.assignment
+    )
+  }
+
+  /**
+   * 导出/打印前的一致性确认：
+   * - 未分配件（池中或指向已删除人员/物资）不会进入表格；
+   * - 方案与物资清单不一致（新增/删除物资或数量变化）；
+   * - 分给已排除人员的件会被省略。
+   * 三者互相独立，必须逐项检查（允许剩余模式下 isStale 为 false 但仍有池中件）。
+   */
   async function confirmStale(): Promise<boolean> {
+    const unassigned = store.unassignedCount
     const omitted = excludedAssignedCount()
-    if (!store.isStale && omitted === 0) return true
-    let detail: string
-    if (store.unassignedCount > 0) {
-      detail = `当前方案还有 ${store.unassignedCount} 件物资未分配（或指向已删除的人员/物资），导出内容会小于实际库存。`
+    if (!store.isStale && unassigned === 0 && omitted === 0) return true
+    let detail = ''
+    if (unassigned > 0) {
+      detail = `当前方案还有 ${unassigned} 件物资未分配（在未分配池中，或指向已删除的人员/物资），导出的表格不会包含这些物资。`
     } else if (store.isStale) {
-      detail = '当前方案引用了已不存在的物资件，导出内容可能与当前物资清单不一致。'
-    } else {
-      detail = ''
+      detail =
+        '当前方案与当前物资清单不一致（引用了已不存在的物资件，或有新物资尚未纳入方案），导出内容可能与实际库存不符。'
     }
     if (omitted > 0) {
-      detail += `另有 ${omitted} 件物资分给了已排除（不参与分配）的人员，导出时会被省略。`
+      detail += `${detail ? ' ' : ''}另有 ${omitted} 件物资分给了已排除（不参与分配）的人员，导出时会被省略。`
     }
     return ElMessageBox.confirm(`${detail}仍要继续导出吗？`, '提示', {
       confirmButtonText: '继续导出',
@@ -274,17 +294,12 @@ export function useProjectActions() {
   }
 
   function buildHtml(): string {
-    // 已排除（不参与分配）的人员不进入打印表
-    const rows = buildPersonRows(
-      store.people.filter((p) => p.active !== false),
-      store.units,
-      store.activeScheme!.assignment
-    )
     return buildPrintHtml({
       title: store.title,
+      issuer: store.issuer,
       remark: store.remark,
       currency: store.currency,
-      rows,
+      rows: buildRows(),
       generatedAt: formatDateTime(new Date())
     })
   }
@@ -315,12 +330,7 @@ export function useProjectActions() {
   async function onExportXlsx(): Promise<void> {
     if (!requireScheme()) return
     if (!(await confirmStale())) return
-    const rows = buildPersonRows(
-      store.people.filter((p) => p.active !== false),
-      store.units,
-      store.activeScheme!.assignment
-    )
-    const data = buildXlsxWorkbook(rows, store.title, store.currency)
+    const data = buildXlsxWorkbook(buildRows(), store.title, store.currency)
     const res = await window.api.exportXlsx(data, `${store.defaultFileName}.xlsx`)
     if (res.canceled) return
     if (res.error) {
@@ -350,13 +360,8 @@ export function useProjectActions() {
   async function onExportCsv(): Promise<void> {
     if (!requireScheme()) return
     if (!(await confirmStale())) return
-    const rows = buildPersonRows(
-      store.people.filter((p) => p.active !== false),
-      store.units,
-      store.activeScheme!.assignment
-    )
     const res = await window.api.exportCsv(
-      buildDetailCsv(rows, store.currency),
+      buildDetailCsv(buildRows()),
       `${store.defaultFileName}.csv`
     )
     if (res.canceled) return

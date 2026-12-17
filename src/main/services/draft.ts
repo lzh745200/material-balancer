@@ -19,6 +19,14 @@ export function writeDraft(content: string): DraftWriteResult {
       if (fs.existsSync(draftPath())) fs.unlinkSync(draftPath())
       return { ok: true }
     }
+    // 读取端会把超过上限的草稿当损坏删除；写入端必须同样拦截，
+    // 否则一次超大草稿写入成功后，下次启动会被静默清掉（用户毫无察觉地丢恢复数据）
+    if (Buffer.byteLength(content, 'utf-8') > MAX_DRAFT_BYTES) {
+      return {
+        ok: false,
+        error: `草稿超过大小上限（${MAX_DRAFT_BYTES / 1024 / 1024} MB），已跳过本次自动保存`
+      }
+    }
     atomicWriteFileSync(draftPath(), content)
     return { ok: true }
   } catch (err) {

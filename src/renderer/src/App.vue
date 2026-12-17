@@ -64,6 +64,7 @@ onMounted(async () => {
     let parsed: {
       version?: number
       title?: string
+      issuer?: string
       remark?: string
       currency?: string
       materials?: unknown[]
@@ -91,6 +92,7 @@ onMounted(async () => {
       parsed.people.length > 0 ||
       (parsed.schemes?.length ?? 0) > 0 ||
       (typeof parsed.title === 'string' && parsed.title.trim() !== '' && parsed.title !== DEFAULT_TITLE) ||
+      (typeof parsed.issuer === 'string' && parsed.issuer.trim() !== '') ||
       (typeof parsed.remark === 'string' && parsed.remark.trim() !== '') ||
       (typeof parsed.currency === 'string' && parsed.currency !== '' && parsed.currency !== '¥')
     if (!hasContent) {
@@ -171,12 +173,12 @@ body {
   flex-direction: column;
 }
 .pane-materials {
-  flex: 0 0 30%;
-  min-width: 300px;
+  flex: 0 0 36%;
+  min-width: 380px;
 }
 .pane-people {
-  flex: 0 0 19%;
-  min-width: 220px;
+  flex: 0 0 17%;
+  min-width: 210px;
 }
 .pane-result {
   flex: 1 1 auto;

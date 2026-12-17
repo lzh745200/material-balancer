@@ -11,3 +11,4 @@ dist/
 # 会话工具生成的计划/临时目录
 .zcode/
 .workbuddy/
+.workbuddy-ai/

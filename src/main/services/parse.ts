@@ -3,11 +3,25 @@ import Papa from 'papaparse'
 import * as XLSX from 'xlsx'
 import { randomUUID } from 'crypto'
 import type { Material } from '@shared/types'
+import {
+  MAX_MATERIAL_NAME,
+  MAX_PERSON_NAME,
+  MAX_PRICE,
+  MAX_UNITS
+} from '@shared/types'
+import { clipText, normalizeName, round2 } from '@shared/util'
 
 /**
  * 导入文件解析（纯函数，主进程与测试共用）。
  * 兼容：带表头 / 无表头、Excel 导出的 GBK 编码 CSV、名称含逗号引号、全角数字。
  */
+
+/**
+ * 工作表规模上限：25MB 的压缩 xlsx 解压后可能有数十万行（zip bomb 式膨胀），
+ * 在主进程里全量展开会直接卡死甚至 OOM。超出上限的工作表直接跳过并给出提示。
+ */
+const MAX_SHEET_ROWS = 20_000
+const MAX_SHEET_COLS = 64
 
 export interface ParseMaterialsResult {
   materials: Material[]
@@ -16,13 +30,16 @@ export interface ParseMaterialsResult {
   warnings: string[]
 }
 
-/** 解码文件字节：识别 UTF-8 BOM / UTF-16 LE BOM / UTF-8 / GB18030 */
+/** 解码文件字节：识别 UTF-8 BOM / UTF-16 LE BOM / UTF-16 BE BOM / UTF-8 / GB18030 */
 export function decodeBuffer(buffer: Buffer): string {
   if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
     return buffer.subarray(3).toString('utf-8')
   }
   if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
     return iconv.decode(buffer.subarray(2), 'utf-16-le')
+  }
+  if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
+    return iconv.decode(buffer.subarray(2), 'utf-16-be')
   }
   const asUtf8 = buffer.toString('utf-8')
   // 出现替换符说明大概率是 GBK 等本地编码（Excel 中文版默认导出 GBK）
@@ -35,7 +52,7 @@ const HEADER_NAME = /名称|品名|物资|物品|name/i
 const HEADER_PRICE_STRICT = /单价|价格|price/i
 const HEADER_PRICE_LOOSE = /金额|amount/i
 const HEADER_QTY = /数量|件数|qty|quantity/i
-const PEOPLE_HEADER = /^(姓名|名字|人员|员工|名单|name|member|full ?name)s?$/i
+const PEOPLE_HEADER = /^(姓名|名字|人员|员工|名单|人员名单|员工姓名|name|member|full ?name)s?$/i
 
 interface ColumnMap {
   name: number
@@ -114,15 +131,23 @@ export function parseMaterialRows(rows: unknown[][]): ParseMaterialsResult {
     }
   }
 
+  let nameClipped = false
+  let qtyOverflow = false
   for (let i = startRow; i < rows.length; i++) {
     const row = rows[i]
-    const name = String(row[cols.name] ?? '').trim()
+    const rawName = normalizeName(String(row[cols.name] ?? ''))
+    const name = clipText(rawName, MAX_MATERIAL_NAME)
     if (!name) {
       skipped++
       continue
     }
-    const price = toNumber(row[cols.price])
-    if (!Number.isFinite(price) || price <= 0) {
+    if (rawName.length > MAX_MATERIAL_NAME && Array.from(rawName).length > MAX_MATERIAL_NAME) {
+      nameClipped = true
+    }
+    // 单价统一四舍五入到两位小数并限制上限：未归一化的超大/超精度数值
+    // 会在合计溢出成 Infinity（JSON 落盘变 null，重新打开即丢物资）
+    const price = round2(toNumber(row[cols.price]))
+    if (!Number.isFinite(price) || price <= 0 || price > MAX_PRICE) {
       skipped++
       continue
     }
@@ -132,10 +157,18 @@ export function parseMaterialRows(rows: unknown[][]): ParseMaterialsResult {
       let q = Math.floor(toNumber(rawQty))
       // 带单位的数量（"10箱"）toNumber 得 NaN，回退取开头整数，避免静默按 1 件处理
       if (!Number.isFinite(q) || q < 1) q = leadingInteger(rawQty)
+      if (Number.isFinite(q) && q > MAX_UNITS) {
+        // 单条物资就超过总件数上限，永远无法导入：跳过并明确提示，而不是让整批导入失败
+        skipped++
+        qtyOverflow = true
+        continue
+      }
       quantity = Number.isFinite(q) && q >= 1 ? q : 1
     }
     materials.push({ id: `imp-${randomUUID()}`, name, price, quantity })
   }
+  if (nameClipped) warnings.push(`部分物资名称超过 ${MAX_MATERIAL_NAME} 字，已截断`)
+  if (qtyOverflow) warnings.push(`部分行数量超过上限（${MAX_UNITS} 件），已跳过`)
   return { materials, skipped, warnings }
 }
 
@@ -174,19 +207,74 @@ export function isExcelBuffer(buffer: Buffer): boolean {
   return isZipBuffer(buffer) || isOle2Buffer(buffer)
 }
 
+/**
+ * 读取工作簿：用 sheetRows 限制实际解析的行数（防止超大表把主进程内存打满），
+ * 原始范围仍可从 !fullref 读到，用于判断工作表是否超限。
+ */
+function readWorkbook(buffer: Buffer): XLSX.WorkBook {
+  return XLSX.read(buffer, { type: 'buffer', sheetRows: MAX_SHEET_ROWS + 1 })
+}
+
+/** 工作表是否超过行列上限（含被 sheetRows 截断的情况）；返回原因或 null */
+function sheetTooLarge(sheet: XLSX.WorkSheet): 'rows' | 'cols' | null {
+  const fullRef = (sheet['!fullref'] as string | undefined) ?? sheet['!ref']
+  if (!fullRef) return null
+  let full: XLSX.Range
+  try {
+    full = XLSX.utils.decode_range(fullRef)
+  } catch {
+    return null
+  }
+  if (full.e.r - full.s.r + 1 > MAX_SHEET_ROWS) return 'rows'
+  if (full.e.c - full.s.c + 1 > MAX_SHEET_COLS) return 'cols'
+  // 解析范围比原始范围短 = 被 sheetRows 截断（数据从中间行开始时 sheetRows 不按范围起点计）
+  if (sheet['!ref']) {
+    try {
+      const parsed = XLSX.utils.decode_range(sheet['!ref'])
+      if (parsed.e.r < full.e.r) return 'rows'
+    } catch {
+      // 忽略无法解析的范围
+    }
+  }
+  return null
+}
+
+function sheetLimitWarning(sheetName: string, reason: 'rows' | 'cols'): string {
+  return reason === 'rows'
+    ? `工作表「${sheetName}」行数超过上限（${MAX_SHEET_ROWS} 行），已跳过`
+    : `工作表「${sheetName}」列数超过上限（${MAX_SHEET_COLS} 列），已跳过`
+}
+
 export function parseMaterialsXlsx(buffer: Buffer): ParseMaterialsResult {
-  const wb = XLSX.read(buffer, { type: 'buffer' })
+  const wb = readWorkbook(buffer)
   // 第一个 sheet 可能是说明页：取第一个能解析出数据的表
   let fallback: ParseMaterialsResult | null = null
+  const skippedWarnings: string[] = []
   for (const sheetName of wb.SheetNames) {
     const sheet = wb.Sheets[sheetName]
     if (!sheet) continue
+    const tooLarge = sheetTooLarge(sheet)
+    if (tooLarge) {
+      skippedWarnings.push(sheetLimitWarning(sheetName, tooLarge))
+      continue
+    }
     const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' })
     const result = parseMaterialRows(rows)
-    if (result.materials.length > 0) return result
+    if (result.materials.length > 0) {
+      if (skippedWarnings.length) {
+        result.warnings = [...new Set([...skippedWarnings, ...result.warnings])]
+      }
+      return result
+    }
     if (!fallback) fallback = result
   }
-  return fallback ?? { materials: [], skipped: 0, warnings: [] }
+  if (fallback) {
+    if (skippedWarnings.length) {
+      fallback.warnings = [...new Set([...skippedWarnings, ...fallback.warnings])]
+    }
+    return fallback
+  }
+  return { materials: [], skipped: 0, warnings: skippedWarnings }
 }
 
 export interface ParsePeopleResult {
@@ -218,17 +306,42 @@ export function parsePeople(text: string): ParsePeopleResult {
   }
 }
 
-/** 人员名单 XLSX：取第一个含数据的 sheet 的第一列 */
+/**
+ * 人员名单 XLSX：取第一列。优先选择首格为「姓名/Name」表头的工作表，
+ * 其次选择名称含「人员/名单/姓名」的工作表，最后才回落到第一个有数据的表——
+ * 避免把说明页（封面）里的文字误当成人员导入。
+ */
 export function parsePeopleXlsx(buffer: Buffer): ParsePeopleResult {
-  const wb = XLSX.read(buffer, { type: 'buffer' })
+  const wb = readWorkbook(buffer)
+  const warnings: string[] = []
+  let headerMatch: string[] | null = null
+  let nameMatch: string[] | null = null
+  let firstNonEmpty: string[] | null = null
   for (const sheetName of wb.SheetNames) {
     const sheet = wb.Sheets[sheetName]
     if (!sheet) continue
+    const tooLarge = sheetTooLarge(sheet)
+    if (tooLarge) {
+      warnings.push(sheetLimitWarning(sheetName, tooLarge))
+      continue
+    }
     const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' })
-    const names = namesFromFirstColumn(rows.map((row) => String(row?.[0] ?? '')))
-    if (names.length) return { names, warnings: [] }
+    const cells = rows.map((row) => String(row?.[0] ?? ''))
+    const firstCell = cells.find((c) => c.trim() !== '')
+    const names = namesFromFirstColumn(cells)
+    if (!names.length) continue
+    if (firstCell && PEOPLE_HEADER.test(firstCell.trim())) {
+      headerMatch = names
+      break
+    }
+    if (/人员|名单|姓名|people|name/i.test(sheetName)) {
+      if (!nameMatch) nameMatch = names
+    } else if (!firstNonEmpty) {
+      firstNonEmpty = names
+    }
   }
-  return { names: [], warnings: [] }
+  const chosen = headerMatch ?? nameMatch ?? firstNonEmpty
+  return { names: chosen ?? [], warnings }
 }
 
 function namesFromFirstColumn(cells: string[]): string[] {
@@ -236,7 +349,7 @@ function namesFromFirstColumn(cells: string[]): string[] {
   const seen = new Set<string>()
   let headerChecked = false
   for (const raw of cells) {
-    const name = raw.trim()
+    const name = clipText(normalizeName(raw), MAX_PERSON_NAME)
     if (!name) continue
     // 对首个非空单元格判定表头（XLSX 可能有前导空行，不能只看下标 0）
     if (!headerChecked) {

@@ -48,7 +48,6 @@ import { computed, ref } from 'vue'
 import type { Person, Unit } from '@shared/types'
 import { useProjectStore } from '@/stores/project'
 import { formatMoney } from '@/utils/format'
-import { computeStats } from '@/algorithms'
 
 const props = defineProps<{ person: Person }>()
 
@@ -56,10 +55,12 @@ const store = useProjectStore()
 const dragOver = ref(false)
 
 const units = computed<Unit[]>(() => store.unitsOf(props.person.id))
-const stat = computed(() => {
-  const stats = computeStats(store.activeAssignment, store.units, [props.person.id])
-  return stats.totals[0]
-})
+// 直接对本卡片已分到的件求和：此前每张卡片都调用 computeStats 扫全部件（O(人数×件数)），
+// 200 人 × 5000 件时每次拖拽都会做上百万次无谓遍历
+const stat = computed(() => ({
+  count: units.value.length,
+  total: units.value.reduce((acc, u) => acc + u.price, 0)
+}))
 const money = (v: number) => formatMoney(v, store.currency)
 
 function isLocked(unitId: string): boolean {
@@ -142,6 +143,16 @@ function onDrop(e: DragEvent): void {
 .chip {
   cursor: grab;
   max-width: 100%;
+  height: auto;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+.chip :deep(.el-tag__content) {
+  white-space: normal;
 }
 .chip:active {
   cursor: grabbing;
