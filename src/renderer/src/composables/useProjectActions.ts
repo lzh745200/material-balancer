@@ -4,7 +4,7 @@ import { MAX_UNITS } from '@shared/types'
 import { useProjectStore } from '@/stores/project'
 import { useGenerate } from '@/composables/useGenerate'
 import { buildPersonRows } from '@/print/rows'
-import { buildPrintHtml } from '@/print/buildPrintHtml'
+import { buildPrintHtml, planPrint } from '@/print/buildPrintHtml'
 import { buildDetailCsv } from '@/utils/csvExport'
 import { buildXlsxWorkbook } from '@/utils/xlsxExport'
 import { formatDateTime } from '@/utils/format'
@@ -293,13 +293,13 @@ export function useProjectActions() {
       .catch(() => false)
   }
 
-  function buildHtml(): string {
+  function buildHtml(rows = buildRows()): string {
     return buildPrintHtml({
       title: store.title,
       issuer: store.issuer,
       remark: store.remark,
       currency: store.currency,
-      rows: buildRows(),
+      rows,
       generatedAt: formatDateTime(new Date())
     })
   }
@@ -307,10 +307,18 @@ export function useProjectActions() {
   async function onExportPdf(): Promise<void> {
     if (!requireScheme()) return
     if (!(await confirmStale())) return
+    const rows = buildRows()
+    // 内容确实放不进一页时强制附加页码（表头由模板 <thead> 每页自动重复），
+    // 避免多页表格出现无页码、难以核对的问题；单页时仍尊重用户设置。
+    const plan = planPrint(rows, store.currency, store.remark.trim().length > 0)
+    const withPageNumbers = store.printPageNumbers || !plan.singlePage
+    if (!plan.singlePage && !store.printPageNumbers) {
+      ElMessage.info(`内容约 ${plan.estimatedPages} 页，已自动附加页码并逐页重复表头。`)
+    }
     const res = await window.api.exportPdf(
-      buildHtml(),
+      buildHtml(rows),
       `${store.defaultFileName}.pdf`,
-      store.printPageNumbers
+      withPageNumbers
     )
     if (res.canceled) return
     if (res.error) {

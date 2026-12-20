@@ -17,14 +17,6 @@ export interface PersonRow {
 }
 
 /**
- * 打印 / 导出时「物资名称」列的统一写法：同一物资多件合并后追加「×N」，
- * 保证没有单独数量列时也能一眼看清件数（打印、CSV、Excel 口径一致）。
- */
-export function formatItemName(item: Pick<PrintItem, 'name' | 'quantity'>): string {
-  return item.quantity > 1 ? `${item.name} ×${item.quantity}` : item.name
-}
-
-/**
  * 由分配结果构建每人一组的行数据：
  * - 只统计 assignment 中有效指向的件
  * - 同一人的同一物资多件合并（数量 = 件数，总价 = 单价 × 数量）

@@ -1,5 +1,4 @@
 import type { PersonRow } from '@/print/rows'
-import { formatItemName } from '@/print/rows'
 
 /**
  * CSV 单元格转义。
@@ -16,24 +15,31 @@ const fmt = (v: number) => String(Math.round(v * 100) / 100)
 
 /**
  * 构建物资发放明细 CSV（不含 BOM，主进程写盘时统一加 BOM）。
- * 列与 A4 发放表完全一致：物资名称｜姓名｜单价｜总价｜签领｜备注；
- * 同一人多种物资时姓名只写在首行（对应打印表的纵向合并单元格）。
+ * 列与 A4 横向发放表一致：
+ * 序号｜姓名｜物资名称｜单价｜数量｜金额｜合计｜签领｜备注；
+ * 同一人多种物资时序号/姓名/合计只写在首行（对应打印表的纵向合并单元格），
+ * 金额 = 单价 × 数量（行小计），合计 = 该人全部金额之和。
  */
 export function buildDetailCsv(rows: PersonRow[]): string {
   const lines: string[] = []
-  lines.push(['物资名称', '姓名', '单价', '总价', '签领', '备注'].map(cell).join(','))
+  lines.push(
+    ['序号', '姓名', '物资名称', '单价', '数量', '金额', '合计', '签领', '备注'].map(cell).join(',')
+  )
   for (const row of rows) {
     if (row.items.length === 0) {
-      lines.push(['（无分配物资）', cell(row.name), '', '', '', ''].join(','))
+      lines.push([row.index, cell(row.name), '（无分配物资）', '', '', '', 0, '', ''].join(','))
       continue
     }
     row.items.forEach((it, idx) => {
       lines.push(
         [
-          cell(formatItemName(it)),
+          idx === 0 ? row.index : '',
           idx === 0 ? cell(row.name) : '',
+          cell(it.name),
           fmt(it.price),
+          it.quantity,
           fmt(it.subtotal),
+          idx === 0 ? fmt(row.total) : '',
           '',
           ''
         ].join(',')
@@ -43,7 +49,9 @@ export function buildDetailCsv(rows: PersonRow[]): string {
   const grand = Math.round(rows.reduce((acc, r) => acc + r.total, 0) * 100) / 100
   const units = rows.reduce((acc, r) => acc + r.items.reduce((a, it) => a + it.quantity, 0), 0)
   lines.push(
-    [`合计（${rows.length} 人 / ${units} 件）`, '', '', fmt(grand), '', ''].map(cell).join(',')
+    [`合计（${rows.length} 人 / ${units} 件）`, '', '', '', '', '', fmt(grand), '', '']
+      .map(cell)
+      .join(',')
   )
   return lines.join('\r\n') + '\r\n'
 }

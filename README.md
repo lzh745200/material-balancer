@@ -28,10 +28,10 @@
 - **统计与提示**：平均 / 最高 / 最低 / 最大差值 / 标准差 / 未分配件数；差值超过平均值 10% 时提示调整；物资增删后方案自动判定「失效」并提示重新生成。
 - **方案历史**：自动保存多个分配方案（上限 30 个，编号不重复），可切换 / 重命名 / 删除。
 - **导出与打印**：
-  - **A4 横向物资发放表 PDF**（printToPDF，内置思源黑体保证跨平台字体一致；可选页脚页码「第 X 页 / 共 Y 页」）：标题居中，**制表单位居左、制表时间居右**；表头列依次为 **物资名称 / 姓名 / 单价 / 总价 / 签领 / 备注**；全表实线边框、固定列宽、行距列距适中；同一人多项物资时姓名 / 签领 / 备注纵向合并（**姓名只出现一次**），同种物资多件合并为「名称 ×N」、总价 = 单价 × 数量；每项物资必填单价（两位小数）；人员块不跨页，超过 14 行自动分块并标注「（续）」；多页时每页自动重复表头，导出即可直接打印；
+  - **A4 横向物资发放表 PDF**（printToPDF，内置思源黑体保证跨平台字体一致；页脚页码「第 X 页 / 共 Y 页」）：标题居中，**制表单位居左、制表时间居右**；左侧固定列 **序号 / 姓名**（同一人纵向合并，姓名只出现一次），右侧两级分组表头：**物资及单价 / 合计**（物资名称 / 单价 / 数量 / 金额 / 合计）与 **签领及备注**（签领 / 备注）；金额 = 单价 × 数量，合计 = 每人全部金额之和，表末另起总计行；全表实线边框、固定列宽、行距列距适中；每项物资必填单价（两位小数）；内容多时自动收紧字号/行距/内边距**优先保证单页 A4 完整呈现**，确实装不下时改用可读密度分页并自动附加页脚页码、每页重复表头、人员块按高度分块不跨页（续块标注「（续）」）；导出即可直接打印；
   - **系统打印对话框**（复用同一模板，默认 A4 横向）；
-  - **Excel 双表导出**：分配明细（与发放表同六列，姓名 / 签领 / 备注纵向合并）+ 按人汇总；
-  - **CSV 明细**（同六列，UTF-8 BOM，Excel 直接打开不乱码；已防公式注入）。
+  - **Excel 双表导出**：分配明细（与发放表同九列，序号 / 姓名 / 合计 / 签领 / 备注纵向合并）+ 按人汇总；
+  - **CSV 明细**（同九列，UTF-8 BOM，Excel 直接打开不乱码；已防公式注入）。
 - **数据持久化**：项目保存为 `.mproj`（JSON）文件，支持打开 / 保存 / 另存为 / **最近打开列表** / **拖拽打开**；保存前自动写 `.bak` 备份、原子写入防损坏；**草稿自动保存**（防抖 1.5s + 关窗同步兜底），意外关闭后下次启动询问恢复。
 - **关窗保护**：有未保存修改时关闭窗口会弹确认，退出前自动保留草稿。
 - **撤销 / 重做**：Ctrl+Z / Ctrl+Y（50 步快照），覆盖物资、人员、方案的全部修改。
@@ -69,9 +69,9 @@ Node.js ≥ 22（CI 使用 22，见 `.nvmrc`）。
 
 正式安装包统一发布在 [GitHub Releases](https://github.com/lzh745200/material-balancer/releases/latest)：
 
-- Windows：`material-balancer-1.1.5-win64-setup.exe`、`...-win64-portable.exe`
+- Windows：`material-balancer-1.1.6-win64-setup.exe`、`...-win64-portable.exe`
 - Linux x64 / ARM64：
-  - `material-balancer-1.1.5-linux-<arch>-installer.run`：**推荐的一键安装器**
+  - `material-balancer-1.1.6-linux-<arch>-installer.run`：**推荐的一键安装器**
   - `...-linux-<arch>.tar.gz`：解压后运行 `install.sh`
   - `...-linux-<arch>.deb`：**仅限** `sudo apt install ./xxx.deb` 命令行安装（x64 机器的 deb 文件名后缀为 `amd64`，ARM64 为 `arm64`）
 
@@ -86,10 +86,10 @@ Node.js ≥ 22（CI 使用 22，见 `.nvmrc`）。
 ```bash
 # 1. 下载对应架构的 .run（x86_64 → linux-x64；ARM64 → linux-arm64）
 # 2. 普通用户安装（无需 root，安装到 ~/.local/opt/material-balancer）
-bash material-balancer-1.1.5-linux-arm64-installer.run
+bash material-balancer-1.1.6-linux-arm64-installer.run
 
 # 可选：系统级安装到 /opt/material-balancer（创建所有用户菜单）
-sudo bash material-balancer-1.1.5-linux-arm64-installer.run
+sudo bash material-balancer-1.1.6-linux-arm64-installer.run
 
 # 安装器会自动检查架构/GLIBC/依赖、实际启动自检、原子切换，并创建桌面与开始菜单图标
 ```
