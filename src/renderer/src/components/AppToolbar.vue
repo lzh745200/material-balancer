@@ -41,10 +41,10 @@
 
     <el-divider direction="vertical" />
 
-    <el-dropdown trigger="click" @command="onGenerate">
-      <el-button type="primary" :disabled="!canGenerate">
-        生成分配方案
-        <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+    <el-dropdown trigger="click" :disabled="store.generating" @command="onGenerate">
+      <el-button type="primary" :disabled="!canGenerate || store.generating" :loading="store.generating">
+        {{ store.generating ? '计算中…' : '生成分配方案' }}
+        <el-icon v-if="!store.generating" class="el-icon--right"><ArrowDown /></el-icon>
       </el-button>
       <template #dropdown>
         <el-dropdown-menu>
@@ -68,6 +68,7 @@
 
     <el-button-group>
       <el-button type="success" @click="actions.onExportPdf()">导出 PDF</el-button>
+      <el-button :disabled="!store.activeScheme" @click="showPreview = true">打印预览</el-button>
       <el-button @click="actions.onExportXlsx()">导出 Excel</el-button>
       <el-button @click="actions.onPrint()"><el-icon class="el-icon--left"><Printer /></el-icon>打印</el-button>
       <el-button @click="actions.onExportCsv()">导出 CSV</el-button>
@@ -78,6 +79,11 @@
     <el-button @click="showSettings = true">设置</el-button>
 
     <SettingsDialog v-model="showSettings" />
+    <PrintPreviewDialog
+      v-model="showPreview"
+      @export-pdf="onPreviewExport"
+      @print="onPreviewPrint"
+    />
   </div>
 </template>
 
@@ -88,10 +94,12 @@ import type { AutoStrategy } from '@/algorithms'
 import { useProjectStore } from '@/stores/project'
 import { useProjectActions } from '@/composables/useProjectActions'
 import SettingsDialog from './dialogs/SettingsDialog.vue'
+import PrintPreviewDialog from './dialogs/PrintPreviewDialog.vue'
 
 const store = useProjectStore()
 const actions = useProjectActions()
 const showSettings = ref(false)
+const showPreview = ref(false)
 
 const canGenerate = computed(
   () => store.materials.length > 0 && store.people.some((p) => p.active !== false)
@@ -125,7 +133,17 @@ async function onRecent(command: string): Promise<void> {
 }
 
 function onGenerate(strategy: AutoStrategy): void {
-  actions.generate(strategy)
+  void actions.generate(strategy)
+}
+
+function onPreviewExport(): void {
+  showPreview.value = false
+  void actions.onExportPdf()
+}
+
+function onPreviewPrint(): void {
+  showPreview.value = false
+  void actions.onPrint()
 }
 </script>
 

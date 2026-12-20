@@ -4,10 +4,10 @@
       分配结果
       <span class="muted" v-if="store.activeScheme">{{ strategyLabel }}</span>
       <div class="actions">
-        <el-dropdown trigger="click" @command="onGenerate">
-          <el-button type="primary" size="small" :disabled="!canGenerate">
-            生成分配方案
-            <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+        <el-dropdown trigger="click" :disabled="store.generating" @command="onGenerate">
+          <el-button type="primary" size="small" :disabled="!canGenerate || store.generating" :loading="store.generating">
+            {{ store.generating ? '计算中…' : '生成分配方案' }}
+            <el-icon v-if="!store.generating" class="el-icon--right"><ArrowDown /></el-icon>
           </el-button>
           <template #dropdown>
             <el-dropdown-menu>
@@ -17,13 +17,19 @@
             </el-dropdown-menu>
           </template>
         </el-dropdown>
-        <el-button size="small" :disabled="!store.activeScheme" @click="reoptimize">
+        <el-button size="small" :disabled="!store.activeScheme || store.generating" @click="reoptimize">
           重新优化{{ lockedCount ? `（${lockedCount} 件已锁定）` : '' }}
         </el-button>
         <el-button v-if="lockedCount" size="small" @click="store.unlockAllUnits()">解锁全部</el-button>
         <el-button size="small" @click="showHistory = true">方案历史（{{ store.schemes.length }}）</el-button>
         <el-button size="small" :disabled="!store.activeScheme" @click="clearScheme">清空当前方案</el-button>
       </div>
+    </div>
+
+    <div v-if="store.generating" class="gen-progress">
+      <el-progress :percentage="Math.round(store.generateProgress * 100)" :stroke-width="8" :show-text="false" />
+      <span class="gen-text">{{ store.generateStage }} {{ Math.round(store.generateProgress * 100) }}%</span>
+      <el-button size="small" @click="cancel">取消</el-button>
     </div>
 
     <StatsSummary v-if="store.stats" :stats="store.stats" />
@@ -102,7 +108,7 @@ import PersonCard from './PersonCard.vue'
 import SchemeHistoryDialog from './dialogs/SchemeHistoryDialog.vue'
 
 const store = useProjectStore()
-const { generate } = useGenerate()
+const { generate, cancel } = useGenerate()
 const showHistory = ref(false)
 
 const canGenerate = computed(
@@ -131,17 +137,19 @@ const unassignedUnits = computed<Unit[]>(() => {
 const money = (v: number) => formatMoney(v, store.currency)
 
 function onGenerate(strategy: AutoStrategy): void {
-  generate(strategy)
+  void generate(strategy)
 }
 
-function reoptimize(): void {
-  let improved: boolean
+async function reoptimize(): Promise<void> {
+  let improved: boolean | null
   try {
-    improved = store.reoptimizeCurrent()
+    improved = await store.reoptimizeCurrentAsync()
   } catch (err) {
     ElMessage.error((err as Error).message)
     return
   }
+  // null 表示用户主动取消（取消提示已由取消按钮给出），不再误报「无法进一步优化」
+  if (improved === null) return
   if (!improved) {
     ElMessage.info('当前方案已无法进一步优化（已是最优或受锁定件限制）')
     return
@@ -186,6 +194,20 @@ function clearScheme(): void {
 }
 .alert {
   margin-bottom: 8px;
+}
+.gen-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.gen-progress :deep(.el-progress) {
+  flex: 1;
+}
+.gen-text {
+  font-size: 12px;
+  color: #606266;
+  white-space: nowrap;
 }
 .pool {
   margin-bottom: 8px;

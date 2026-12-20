@@ -19,6 +19,8 @@ export interface RandomOptions {
   restarts?: number
   /** 固定随机种子（测试用）；缺省时使用 Math.random，每次结果不同 */
   seed?: number
+  /** 进度回调（0~1），仅用于界面进度展示，不影响结果 */
+  onProgress?: (progress: number) => void
 }
 
 /**
@@ -59,7 +61,9 @@ export function randomAssign(
       bestDiff = d
       best = cand
     }
+    options.onProgress?.((r + 1) / Math.max(1, restarts))
   }
+  if (restarts === 0) options.onProgress?.(1)
   return best
 
   function diffOf(a: Record<string, string>): number {

@@ -25,6 +25,7 @@
     "src/renderer/src/print/**/*.ts",
     "src/renderer/src/utils/**/*.ts",
     "src/renderer/src/stores/**/*.ts",
+    "src/renderer/src/workers/**/*.ts",
     "tests/**/*.ts",
     "electron.vite.config.ts",
     "vitest.config.ts"

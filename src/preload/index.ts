@@ -22,6 +22,7 @@ const api: Api = {
   exportPdf: (html, defaultName, pageNumbers) =>
     ipcRenderer.invoke(IPC.ExportPdf, { html, defaultName, pageNumbers }),
   printHtml: (html) => ipcRenderer.invoke(IPC.ExportPrint, html),
+  printFontCss: () => ipcRenderer.invoke(IPC.PrintFontCss),
   exportCsv: (content, defaultName) => ipcRenderer.invoke(IPC.ExportCsv, { content, defaultName }),
   exportXlsx: (data, defaultName) => ipcRenderer.invoke(IPC.ExportXlsx, { data, defaultName }),
   exportTemplate: () => ipcRenderer.invoke(IPC.ExportTemplate),

@@ -75,7 +75,7 @@ function arrow(s, x, y, w, color = PRIMARY) {
   s.addText("把每一份物资，都分得明明白白", { x: 0, y: 2.72, w: W, h: 0.5, fontSize: 20, fontFace: F, color: PRIM_SOFT, align: "center", charSpacing: 2, margin: 0 });
   s.addText("系统介绍 · 从功能到架构", { x: 0, y: 4.55, w: W, h: 0.4, fontSize: 16, fontFace: F, color: PRIM_SOFT, align: "center", margin: 0 });
   s.addShape(p.shapes.ROUNDED_RECTANGLE, { x: 5.99, y: 5.15, w: 1.35, h: 0.46, fill: { color: "12574F" }, rectRadius: 0.23, line: { type: "none" } });
-  s.addText("v1.1.6", { x: 5.99, y: 5.15, w: 1.35, h: 0.46, fontSize: 15, bold: true, fontFace: F, color: WHITE, align: "center", valign: "middle", margin: 0 });
+  s.addText("v1.2.0", { x: 5.99, y: 5.15, w: 1.35, h: 0.46, fontSize: 15, bold: true, fontFace: F, color: WHITE, align: "center", valign: "middle", margin: 0 });
   s.addText("完全离线 · Windows x64 / 麒麟 V10 x64、ARM64", { x: 0, y: 6.55, w: W, h: 0.35, fontSize: 13, fontFace: F, color: PRIM_SOFT, align: "center", margin: 0 });
   s.addNotes("开场：一句话定位——把一份物资清单尽量公平地分给一群人，并生成可打印的 A4 签收表。强调完全离线。");
 })();
@@ -185,13 +185,13 @@ divider("01", "项目概述", ["项目定位", "解决的问题", "核心特性"
 (() => {
   const s = slide();
   header(s, "KEY NUMBERS", "关键数字");
-  stat(s, M, 2.0, 3.9, "98", "个自动化测试全绿");
+  stat(s, M, 2.0, 3.9, "203", "个自动化测试全绿");
   stat(s, 4.72, 2.0, 3.9, "0.39s", "500 件物资均衡耗时", false, ACCENT);
   stat(s, 8.88, 2.0, 3.9, "5000", "件物资处理上限");
   stat(s, M, 4.55, 3.9, "2", "平台安装包（Win x64 / 麒麟 ARM64）");
   stat(s, 4.72, 4.55, 3.9, "100%", "离线运行，数据不出本机");
   stat(s, 8.88, 4.55, 3.9, "50", "步撤销 / 重做");
-  s.addText("数据来源：vitest 实测与 GitHub Actions CI（2026-12，v1.1.6）", { x: M, y: 6.55, w: 9, h: 0.32, fontSize: 12, fontFace: F, color: MUTED, margin: 0 });
+  s.addText("数据来源：vitest 实测与 GitHub Actions CI（2026-12，v1.2.0）", { x: M, y: 6.55, w: 9, h: 0.32, fontSize: 12, fontFace: F, color: MUTED, margin: 0 });
 })();
 
 /* =============== 8 章节页 02 =============== */
@@ -710,7 +710,7 @@ divider("03", "导入导出与打印", ["格式容错", "数据安检", "Excel /
     s.addText(fs, { x: M + 1.55, y: yy, w: 1.85, h: 0.46, fontSize: 11.5, bold: true, fontFace: F, color: TEXT, valign: "middle", margin: 0 });
     s.addText(eg, { x: M + 3.4, y: yy, w: 2.35, h: 0.46, fontSize: 11, fontFace: F, color: MUTED, valign: "middle", margin: 0 });
   });
-  s.addText("仅收紧字号 / 行距 / 内边距，不改任何数据；实测 40 行可完整放进一页 A4 横向。", { x: M + 0.25, y: 5.3, w: 5.45, h: 0.5, fontSize: 11, fontFace: F, color: "B45309", margin: 0 });
+  s.addText("仅收紧字号 / 行距 / 内边距，不改任何数据；实测 40 行可完整放进一页 A4 横向。可在「打印预览」中实时切换 优先单页 / 优先可读。", { x: M + 0.25, y: 5.3, w: 5.45, h: 0.5, fontSize: 11, fontFace: F, color: "B45309", margin: 0 });
 
   // 右：多页兜底
   cardShadow(s, 6.78, 1.85, 6.0, 4.15);
@@ -723,9 +723,9 @@ divider("03", "导入导出与打印", ["格式容错", "数据安检", "Excel /
   s.addShape(p.shapes.RECTANGLE, { x: 7.03, y: 4.12, w: 5.5, h: 1.0, fill: { color: PANEL }, line: { type: "none" } });
   s.addText("第 2 页 · 表头重复 + 王五（续）", { x: 7.18, y: 4.22, w: 5.2, h: 0.32, fontSize: 12, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
   s.addText("续块合计列显示「—」不重复金额；页脚自动加「第 X 页 / 共 Y 页」", { x: 7.18, y: 4.58, w: 5.2, h: 0.36, fontSize: 11, fontFace: F, color: TEXT, margin: 0 });
-  s.addText("多页输出固定使用可读的 dense（约 7pt），不会整份文档缩成 ultra 超小字号。", { x: 7.03, y: 5.3, w: 5.55, h: 0.5, fontSize: 11, fontFace: F, color: "B45309", margin: 0 });
+  s.addText("多页输出固定使用可读的 dense（约 7pt），不会整份文档缩成 ultra 超小字号；优先可读模式字号不低于约 7.5pt，放不下直接分页。", { x: 7.03, y: 5.3, w: 5.55, h: 0.5, fontSize: 11, fontFace: F, color: "B45309", margin: 0 });
 
-  s.addText("单页优先（4 档密度自适应）→ 仍装不下才分页：可读密度 + 每页重复表头 + 页脚页码 + 10/12/14mm 页边距。", { x: M, y: 6.3, w: 12.23, h: 0.4, fontSize: 13.5, bold: true, fontFace: F, color: "B45309", margin: 0 });
+  s.addText("打印预览按 A4 内容宽度实时渲染 → 单页优先（4 档密度）→ 仍装不下才分页：可读密度 + 每页重复表头 + 页脚页码 + 10/12/14mm 页边距。", { x: M, y: 6.3, w: 12.23, h: 0.4, fontSize: 13.5, bold: true, fontFace: F, color: "B45309", margin: 0 });
 })();
 
 /* =============== 28 章节页 04 =============== */
@@ -743,7 +743,7 @@ divider("04", "技术架构", ["三进程模型", "数据流动", "确定性设�
     ["SheetJS (xlsx)", "Excel 读写", "辅"],
     ["PapaParse", "CSV 解析", "辅"],
     ["iconv-lite", "GBK 等编码识别", "辅"],
-    ["Vitest", "172 个自动化测试", "辅"]
+    ["Vitest", "203 个自动化测试", "辅"]
   ];
   stack.forEach(([t, d, tag], i) => {
     const col = i % 2, row = Math.floor(i / 2);
@@ -764,7 +764,7 @@ divider("04", "技术架构", ["三进程模型", "数据流动", "确定性设�
   // 渲染进程
   cardShadow(s, M, 2.0, 4.4, 3.6);
   s.addText("渲染进程（界面）", { x: 0.85, y: 2.2, w: 3.9, h: 0.42, fontSize: 17, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
-  ["Pinia 仓库（唯一数据源）", "分配算法（纯函数）", "Vue 组件 / 拖拽交互"].forEach((t, i) => {
+  ["Pinia 仓库（唯一数据源）", "分配算法（纯函数）+ Worker 后台计算", "Vue 组件 / 拖拽交互"].forEach((t, i) => {
     card(s, 0.85, 2.75 + i * 0.88, 3.8, 0.72, PANEL);
     s.addText(t, { x: 1.05, y: 2.75 + i * 0.88, w: 3.4, h: 0.72, fontSize: 13, fontFace: F, color: TEXT, valign: "middle", margin: 0 });
   });
@@ -811,7 +811,7 @@ divider("04", "技术架构", ["三进程模型", "数据流动", "确定性设�
     s.addText(d, { x: x + 0.3, y: y + 1.0, w: 3.3, h: 0.6, fontSize: 13, fontFace: F, color: MUTED, margin: 0 });
     if (i % 3 < 2) arrow(s, x + 3.94, y + 0.54, 0.2);
   });
-  s.addText("先算后存：任何一步抛异常（如超 5000 件），状态零变化、历史零污染。", { x: M, y: 6.4, w: 12.2, h: 0.4, fontSize: 14, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
+  s.addText("先算后存：任何一步抛异常（如超 5000 件），状态零变化、历史零污染。大清单在 Worker 中计算，界面显示进度并可取消。", { x: M, y: 6.4, w: 12.2, h: 0.4, fontSize: 14, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
 })();
 
 /* =============== 32 文件读写路径 =============== */
@@ -916,11 +916,11 @@ divider("04", "技术架构", ["三进程模型", "数据流动", "确定性设�
 /* =============== 35 质量保障（图表页） =============== */
 (() => {
   const s = slide();
-  header(s, "QUALITY", "质量保障：172 个测试组成的安全网");
+  header(s, "QUALITY", "质量保障：203 个测试组成的安全网");
   s.addChart(p.charts.BAR, [{
     name: "测试用例数",
-    labels: ["算法", "导入/导出 IO", "数据仓库 store", "主进程/IPC", "安全校验", "安装器", "界面组件"],
-    values: [25, 64, 50, 15, 4, 7, 7]
+    labels: ["算法 / Worker", "导入/导出 IO", "数据仓库 store", "主进程/IPC", "安全校验", "安装器", "界面组件"],
+    values: [35, 65, 64, 16, 4, 7, 12]
   }], {
     x: M, y: 1.95, w: 6.6, h: 4.3, barDir: "col",
     chartColors: ["0F766E", "F59E0B", "14A89C", "8FD4CD", "2563EB", "7C3AED", "DB2777"],
@@ -930,9 +930,9 @@ divider("04", "技术架构", ["三进程模型", "数据流动", "确定性设�
     showLegend: false, chartArea: { fill: { color: "FFFFFF" } }
   });
   const pts = [
-    ["三层防护网", "算法指标硬断言 + store 行为断言 + 解析/导出快照"],
+    ["四层防护网", "算法/Worker + store + 解析导出单测 + 组件冒烟 + Electron E2E"],
     ["验收指标入测试", "100 物资/20 人差值 ≤ 平均 5% 直接写成断言"],
-    ["确定性入测试", "500 件两次运行结果全等"],
+    ["确定性入测试", "500 件两次运行结果全等；默认关闭墙钟止损"],
     ["CI 强制执行", "lint → 类型检查 → 测试，不过不许打包"]
   ];
   pts.forEach(([t, d], i) => {
@@ -940,7 +940,7 @@ divider("04", "技术架构", ["三进程模型", "数据流动", "确定性设�
     s.addText(t, { x: 7.55, y: y, w: 5.2, h: 0.4, fontSize: 15.5, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
     s.addText(d, { x: 7.55, y: y + 0.4, w: 5.2, h: 0.42, fontSize: 12.5, fontFace: F, color: MUTED, margin: 0 });
   });
-  s.addText("数据来源：vitest 运行报告（2026-12，v1.1.6）", { x: M, y: 6.45, w: 8, h: 0.32, fontSize: 12, fontFace: F, color: MUTED, margin: 0 });
+  s.addText("数据来源：vitest 运行报告（2026-12，v1.2.0）", { x: M, y: 6.45, w: 8, h: 0.32, fontSize: 12, fontFace: F, color: MUTED, margin: 0 });
 })();
 
 /* =============== 36 CI/CD =============== */
@@ -948,7 +948,7 @@ divider("04", "技术架构", ["三进程模型", "数据流动", "确定性设�
   const s = slide();
   header(s, "CI/CD", "从 git push 到安装包，全程无人值守");
   // 第一行：门禁
-  const gate = ["git push", "ESLint 检查", "类型检查", "172 个测试"];
+  const gate = ["git push", "ESLint 检查", "类型检查", "203 个测试"];
   gate.forEach((t, i) => {
     const x = M + i * 3.15;
     s.addShape(p.shapes.ROUNDED_RECTANGLE, { x, y: 2.0, w: 2.6, h: 0.85, fill: { color: i === 0 ? "37544F" : PRIMARY }, rectRadius: 0.09, line: { type: "none" } });
@@ -995,7 +995,7 @@ divider("04", "技术架构", ["三进程模型", "数据流动", "确定性设�
     ["src/preload/", "传话筒：window.api 白名单"],
     ["src/renderer/", "界面 + 算法 + 仓库 + 导出"],
     ["src/shared/", "两边的契约：类型 + 安检"],
-    ["tests/", "172 个用例的安全网"]
+    ["tests/", "203 个用例的安全网"]
   ];
   dirs.forEach(([t, d], i) => {
     const y = 1.95 + i * 0.88;
@@ -1080,8 +1080,8 @@ divider("05", "使用指南与展望", ["五步上手", "快捷键", "性能指�
   const ver = [
     ["v1.0.0", "2025-08", "三策略 · 打印导出 · 项目文件 · 撤销重做", false],
     ["v1.1.3", "2026-11", "麒麟一键安装 .run · GLIBC 2.25 Linux 运行时 · 安装自检与回滚 · x64/ARM64 双架构", false],
-    ["v1.1.6（当前）", "2026-12", "A4 横向九列分组发放表 · 四档密度优先单页 · 多页重复表头与页码 · 长名称完整显示 · 全模块审计修复", true],
-    ["未来", "—", "打印预览与边距配置 · 代码签名 · 界面主题", false]
+    ["v1.2.0（当前）", "2026-12", "打印预览与优先可读 · Worker 进度/取消 · 历史内存预算 · 方差目标与自定义上限 · E2E 与元数据单一来源", true],
+    ["未来", "—", "边距/纸张配置 · 代码签名 · 界面主题 · 导入预览", false]
   ];
   ver.forEach(([t, d, desc, cur], i) => {
     const x = 1.2 + i * 2.85;
@@ -1092,8 +1092,8 @@ divider("05", "使用指南与展望", ["五步上手", "快捷键", "性能指�
   });
   card(s, M, 5.4, 12.23, 1.15, PANEL);
   s.addText([
-    { text: "v1.1.6 更新（节选）：", options: { bold: true, color: PRIMARY, breakLine: true } },
-    { text: "A4 横向九列分组发放表（序号 / 姓名固定列、物资及单价 / 合计、签领及备注、四档密度优先单页、多页重复表头与页码）· 长名称录入完整显示 · 全模块审计修复 · 172 项测试与安装器验收", options: { color: TEXT } }
+    { text: "v1.2.0 更新（节选）：", options: { bold: true, color: PRIMARY, breakLine: true } },
+    { text: "打印预览（实时切换优先单页 / 优先可读）· 分配算法移入 Worker（进度 / 取消）· 撤销历史 48MB 内存预算 · 自定义每人上限与方差优化目标 · Electron E2E 冒烟与版本/测试数单一来源 · 203 项测试与安装器验收", options: { color: TEXT } }
   ], { x: 0.9, y: 5.4, w: 11.6, h: 1.15, fontSize: 13.5, fontFace: F, paraSpaceAfter: 5, valign: "middle", margin: 0 });
 })();
 
@@ -1106,7 +1106,7 @@ divider("05", "使用指南与展望", ["五步上手", "快捷键", "性能指�
   s.addShape(p.shapes.OVAL, { x: 8.68, y: 4.28, w: 0.68, h: 0.68, fill: { color: PRIM_MID }, line: { type: "none" } });
   s.addText("谢谢观看", { x: 0, y: 2.0, w: W, h: 1.0, fontSize: 50, bold: true, fontFace: F, color: WHITE, align: "center", charSpacing: 6, margin: 0 });
   s.addText("愿每一次发放，都分得明明白白", { x: 0, y: 3.1, w: W, h: 0.5, fontSize: 18, fontFace: F, color: PRIM_SOFT, align: "center", margin: 0 });
-  s.addText("github.com/lzh745200/material-balancer   ·   v1.1.6   ·   MIT License",
+  s.addText("github.com/lzh745200/material-balancer   ·   v1.2.0   ·   MIT License",
     { x: 0, y: 5.55, w: W, h: 0.4, fontSize: 14, fontFace: F, color: PRIM_SOFT, align: "center", margin: 0 });
 })();
 

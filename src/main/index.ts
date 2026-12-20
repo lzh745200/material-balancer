@@ -9,6 +9,20 @@ import { buildAppMenu } from './menu'
 import { isAllowedRendererUrl } from './security'
 
 /**
+ * 测试 / 便携隔离：允许通过环境变量指定独立的用户数据目录
+ * （草稿、最近列表、单实例锁都落在该目录），必须在请求单实例锁之前设置。
+ */
+const customUserData = process.env.MB_USER_DATA_DIR
+if (customUserData) {
+  try {
+    fs.mkdirSync(customUserData, { recursive: true })
+    app.setPath('userData', customUserData)
+  } catch (err) {
+    console.warn('[main] 无法设置自定义用户数据目录：', (err as Error).message)
+  }
+}
+
+/**
  * 麒麟 V10 等旧内核发行版的启动兜底：
  * chrome-sandbox 不存在或缺少 SUID 位（4755）时，Chromium 会直接拒绝启动。
  * 此时自动降级为无沙箱模式（应用完全离线，风险可控），

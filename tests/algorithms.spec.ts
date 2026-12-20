@@ -307,3 +307,72 @@ describe('distribute 端到端', () => {
     expect(stats.diff).toBeLessThanOrEqual(stats.avg * 0.05)
   })
 })
+
+describe('确定性、优化目标与进度回调', () => {
+  it('默认不启用墙钟止损：不传 timeBudgetMs 与显式 Infinity 结果一致', () => {
+    const rng = mulberry32(11)
+    const units = expandUnits(mkMaterials(Array.from({ length: 200 }, () => Math.floor(rng() * 300) + 1)))
+    const ids = mkPeople(12).map((p) => p.id)
+    const greedy = greedyAssign(units, ids)
+    const a = optimizeAssignment(greedy, units, ids).assignment
+    const b = optimizeAssignment(greedy, units, ids, { timeBudgetMs: Number.POSITIVE_INFINITY }).assignment
+    expect(a).toEqual(b)
+  })
+
+  it('objective=std：最小化方差且结果确定，方差不劣于贪心', () => {
+    const rng = mulberry32(23)
+    const materials = mkMaterials(Array.from({ length: 60 }, () => Math.floor(rng() * 50) + 1))
+    const units = expandUnits(materials)
+    const ids = mkPeople(8).map((p) => p.id)
+    const greedy = greedyAssign(units, ids)
+    const variance = (assignment: Record<string, string>): number => {
+      const totals = totalsOf(assignment, units, mkPeople(8))
+      const mean = totals.reduce((a, b) => a + b, 0) / totals.length
+      return totals.reduce((acc, t) => acc + (t - mean) ** 2, 0)
+    }
+    const a = optimizeAssignment(greedy, units, ids, { objective: 'std' }).assignment
+    const b = optimizeAssignment(greedy, units, ids, { objective: 'std' }).assignment
+    expect(a).toEqual(b)
+    expect(variance(a)).toBeLessThanOrEqual(variance(greedy) + 1e-9)
+  })
+
+  it('优化进度回调单调递增并以 1 结束，且不影响结果', () => {
+    const rng = mulberry32(31)
+    const units = expandUnits(mkMaterials(Array.from({ length: 80 }, () => Math.floor(rng() * 100) + 1)))
+    const ids = mkPeople(6).map((p) => p.id)
+    const greedy = greedyAssign(units, ids)
+    const seen: number[] = []
+    const withCb = optimizeAssignment(greedy, units, ids, { onProgress: (p) => seen.push(p) })
+    const without = optimizeAssignment(greedy, units, ids)
+    expect(withCb.assignment).toEqual(without.assignment)
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen[seen.length - 1]).toBe(1)
+    for (let i = 1; i < seen.length; i++) {
+      expect(seen[i]).toBeGreaterThanOrEqual(seen[i - 1] - 1e-9)
+    }
+  })
+
+  it('随机模式进度回调按重启次数推进并以 1 结束', () => {
+    const units = expandUnits(mkMaterials(Array.from({ length: 30 }, (_, i) => (i % 7) + 1)))
+    const ids = mkPeople(4).map((p) => p.id)
+    const seen: number[] = []
+    const a = randomAssign(units, ids, { seed: 5, restarts: 6, onProgress: (p) => seen.push(p) })
+    const b = randomAssign(units, ids, { seed: 5, restarts: 6 })
+    expect(a).toEqual(b)
+    expect(seen).toEqual([1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 / 6, 1])
+  })
+
+  it('distribute 进度回调最终到达 1（三种策略）', () => {
+    const materials = mkMaterials(Array.from({ length: 40 }, (_, i) => ((i * 13) % 29) + 1))
+    const people = mkPeople(5)
+    for (const strategy of ['greedy', 'optimized', 'random'] as const) {
+      const seen: number[] = []
+      distribute(materials, people, strategy, {
+        random: { seed: 9, restarts: 4 },
+        onProgress: (p) => seen.push(p)
+      })
+      expect(seen.length).toBeGreaterThan(0)
+      expect(seen[seen.length - 1]).toBe(1)
+    }
+  })
+})

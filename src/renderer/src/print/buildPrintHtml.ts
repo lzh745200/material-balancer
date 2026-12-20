@@ -1,3 +1,4 @@
+import type { PrintDensityMode } from '@shared/types'
 import type { PersonRow, PrintItem } from './rows'
 
 export interface PrintInput {
@@ -9,6 +10,8 @@ export interface PrintInput {
   currency: string
   rows: PersonRow[]
   generatedAt: string
+  /** 排版偏好：single=优先单页（默认）；readable=优先可读（字号下限约 7.5pt） */
+  densityMode?: PrintDensityMode
 }
 
 const ESC: Record<string, string> = {
@@ -36,9 +39,23 @@ function fmt(v: number): string {
 
 export type PrintDensity = 'normal' | 'compact' | 'dense' | 'ultra'
 
+export const PRINT_DENSITY_LABELS: Record<PrintDensity, string> = {
+  normal: '宽松',
+  compact: '标准',
+  dense: '紧凑',
+  ultra: '极紧'
+}
+
+/** 密度档位对应的近似字号（pt，按 96dpi 换算：px × 0.75） */
+export function densityFontPt(density: PrintDensity): number {
+  return Math.round(DENSITY_MAP[density].fontPx * 0.75 * 10) / 10
+}
+
 export interface PrintPlan {
   /** 选定的排版密度 */
   density: PrintDensity
+  /** 选定密度对应的近似字号（pt） */
+  fontPt: number
   /** 估算能否完整放进一页 */
   singlePage: boolean
   /** 估算页数（singlePage 为 true 时恒为 1） */
@@ -72,6 +89,10 @@ const DENSITIES: Density[] = [
 
 /** 四档都放不进一页时的多页排版密度：约 7pt，紧凑且保证可读（不用 ultra 的超小字号） */
 const MULTI_PAGE_DENSITY: PrintDensity = 'dense'
+/** 优先可读模式的最小字号下限（pt）：约 7.5pt，对应 10px */
+const READABLE_MIN_FONT_PX = 10
+/** 优先可读模式确实放不进一页时的多页密度（约 7.9pt，保证不低于下限） */
+const READABLE_MULTI_PAGE_DENSITY: PrintDensity = 'compact'
 
 const DENSITY_MAP: Record<PrintDensity, Density> = {
   normal: DENSITIES[0],
@@ -221,19 +242,32 @@ function estimateBodyMm(rows: PersonRow[], currency: string, d: Density): number
 
 /**
  * 为一组打印行选择排版密度：
- * 依次尝试 normal → compact → dense → ultra，取第一个能放进一页的密度（优先单页）；
- * 四档都装不下时改用可读性更好的 dense 走多页（由模板保证重复表头，调用方附加页码）。
+ * - single（默认）：依次尝试 normal → compact → dense → ultra，取第一个能放进一页的密度
+ *   （优先单页）；四档都装不下时改用可读性更好的 dense 走多页；
+ * - readable：只在字号不低于约 7.5pt 的档位（normal / compact）里争取单页，
+ *   仍放不下时改用 compact 走多页，保证签字可读性。
+ * 多页由模板保证重复表头，调用方附加页码。
  */
-export function planPrint(rows: PersonRow[], currency: string, hasRemark = false): PrintPlan {
+export function planPrint(
+  rows: PersonRow[],
+  currency: string,
+  hasRemark = false,
+  mode: PrintDensityMode = 'single'
+): PrintPlan {
   let bodyRows = 0
   for (const row of rows) bodyRows += Math.max(1, row.items.length)
 
-  for (const d of DENSITIES) {
+  const candidates =
+    mode === 'readable'
+      ? DENSITIES.filter((d) => d.fontPx >= READABLE_MIN_FONT_PX - 1e-9)
+      : DENSITIES
+  for (const d of candidates) {
     const est = estimateBodyMm(rows, currency, d)
     const avail = availableBodyMm(d, hasRemark)
     if (est <= avail * SAFETY) {
       return {
         density: d.key,
+        fontPt: densityFontPt(d.key),
         singlePage: true,
         estimatedPages: 1,
         estimatedBodyMm: Math.round(est * 10) / 10,
@@ -243,7 +277,8 @@ export function planPrint(rows: PersonRow[], currency: string, hasRemark = false
     }
   }
 
-  const d = DENSITY_MAP[MULTI_PAGE_DENSITY]
+  const multiKey = mode === 'readable' ? READABLE_MULTI_PAGE_DENSITY : MULTI_PAGE_DENSITY
+  const d = DENSITY_MAP[multiKey]
   const est = estimateBodyMm(rows, currency, d)
   const avail = availableBodyMm(d, hasRemark)
   // 续页没有标题/制表信息/合计行/脚注，只重复表头，所以续页表体容量比首页更大
@@ -251,6 +286,7 @@ export function planPrint(rows: PersonRow[], currency: string, hasRemark = false
   const extraPages = Math.max(0, Math.ceil((est - avail) / continuationCapacity))
   return {
     density: d.key,
+    fontPt: densityFontPt(d.key),
     singlePage: false,
     estimatedPages: Math.max(2, 1 + extraPages),
     estimatedBodyMm: Math.round(est * 10) / 10,
@@ -338,7 +374,8 @@ export function buildPrintHtml(input: PrintInput): string {
 
   const money = (v: number): string => `${esc(currency)}${fmt(v)}`
   const hasRemark = remark.trim().length > 0
-  const plan = planPrint(rows, currency, hasRemark)
+  const densityMode: PrintDensityMode = input.densityMode ?? 'single'
+  const plan = planPrint(rows, currency, hasRemark, densityMode)
   const density = DENSITY_MAP[plan.density]
   const blocks: string[] = []
   let grandTotal = 0
@@ -428,7 +465,7 @@ export function buildPrintHtml(input: PrintInput): string {
 <!--FONT_INJECT-->
 <!--PDF_PAGE_OVERRIDE-->
 </head>
-<body class="d-${plan.density}" data-density="${plan.density}" data-single-page="${plan.singlePage}">
+<body class="d-${plan.density}" data-density="${plan.density}" data-single-page="${plan.singlePage}" data-density-mode="${densityMode}" data-font-pt="${plan.fontPt}">
 <h1>${esc(title)}</h1>
 <div class="meta">
   <span class="issuer">制表单位：${issuerHtml}</span>

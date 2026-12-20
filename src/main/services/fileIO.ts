@@ -20,7 +20,7 @@ import {
 } from './parse'
 import { atomicWriteFileSync } from './atomic'
 import { readDraft, writeDraft } from './draft'
-import { generatePdf, printHtml } from './pdf'
+import { fontFaceStyle, generatePdf, printHtml } from './pdf'
 import { listRecents, pushRecent, removeRecent } from './recents'
 import { buildTemplateWorkbook } from './template'
 
@@ -251,6 +251,9 @@ export function registerIpcHandlers(isTrustedSender: SenderGuard = () => true): 
       return { error: (err as Error).message }
     }
   })
+
+  // 打印预览：返回与 PDF 导出完全相同的内置字体注入片段（只含随包字体路径，不含任何项目数据）
+  registerHandler(IPC.PrintFontCss, () => fontFaceStyle())
 
   registerHandler(
     IPC.ExportCsv,

@@ -18,6 +18,8 @@ export type AutoStrategy = Exclude<Strategy, 'manual'>
 export interface DistributeOptions {
   optimize?: OptimizeOptions
   random?: RandomOptions
+  /** 进度回调（0~1），仅用于界面进度展示，不影响结果 */
+  onProgress?: (progress: number) => void
 }
 
 export interface DistributeResult {
@@ -47,19 +49,30 @@ export function distribute(
   const personIds = people.filter((p) => p.active !== false).map((p) => p.id)
 
   let assignment: Record<string, string> = {}
+  const onProgress = options.onProgress
   if (personIds.length > 0 && units.length > 0) {
     switch (strategy) {
       case 'greedy':
+        onProgress?.(0.05)
         assignment = greedyAssign(units, personIds)
+        onProgress?.(1)
         break
       case 'optimized':
         assignment = optimizeAssignment(greedyAssign(units, personIds), units, personIds, {
+          ...options.optimize,
           maxPasses: options.optimize?.maxPasses,
-          maxOps: options.optimize?.maxOps
+          maxOps: options.optimize?.maxOps,
+          // 局部优化占整体进度的大部分：把内部 0~1 映射到 5%~95%
+          onProgress: onProgress ? (r) => onProgress(0.05 + r * 0.9) : undefined
         }).assignment
+        onProgress?.(1)
         break
       case 'random':
-        assignment = randomAssign(units, personIds, options.random)
+        assignment = randomAssign(units, personIds, {
+          ...options.random,
+          onProgress: onProgress ? (r) => onProgress(0.05 + r * 0.9) : undefined
+        })
+        onProgress?.(1)
         break
       default: {
         // 穷尽性保护：新增策略而忘记在此分发时，编译期与运行期都会失败
@@ -67,6 +80,8 @@ export function distribute(
         throw new Error(`未知的分配策略：${String(unreachable)}`)
       }
     }
+  } else {
+    onProgress?.(1)
   }
   return { assignment, units, stats: computeStats(assignment, units, personIds) }
 }

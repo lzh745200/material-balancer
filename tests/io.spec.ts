@@ -496,7 +496,9 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv（A4 横向发放表
 
   it('打印 HTML：密度自适应，内容少用 normal，临界内容压到 ultra 单页，超量改 dense 多页', () => {
     const small = buildPrintHtml(baseInput)
-    expect(small).toContain('<body class="d-normal" data-density="normal" data-single-page="true">')
+    expect(small).toMatch(
+      /<body class="d-normal" data-density="normal" data-single-page="true" data-density-mode="single" data-font-pt="8\.6">/
+    )
 
     const mkUnits = (n: number) =>
       Array.from({ length: n }, (_, i) => ({
@@ -512,10 +514,46 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv（A4 横向发放表
 
     // 40 行：normal/compact/dense 都放不下一页，但压到 ultra 可完整放进一页
     const fit40 = buildPrintHtml({ ...baseInput, rows: onePerson(mkUnits(40)) })
-    expect(fit40).toContain('<body class="d-ultra" data-density="ultra" data-single-page="true">')
+    expect(fit40).toMatch(/<body class="d-ultra" data-density="ultra" data-single-page="true"/)
     // 80 行：四档都放不进一页 → 多页输出使用可读的 dense，而不是 ultra 超小字号
     const many80 = buildPrintHtml({ ...baseInput, rows: onePerson(mkUnits(80)) })
-    expect(many80).toContain('<body class="d-dense" data-density="dense" data-single-page="false">')
+    expect(many80).toMatch(/<body class="d-dense" data-density="dense" data-single-page="false"/)
+  })
+
+  it('优先可读模式：字号不低于约 7.5pt，放不下时用 compact 走多页', () => {
+    const mkUnits = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        unitId: `m${i + 1}#1`,
+        materialId: `m${i + 1}`,
+        name: `物${i + 1}`,
+        price: 1
+      }))
+    const onePerson = (units: ReturnType<typeof mkUnits>) =>
+      buildPersonRows([{ id: 'p1', name: '张三' }], units, {
+        ...Object.fromEntries(units.map((u) => [u.unitId, 'p1']))
+      })
+
+    // 少量数据：正常单页，字号 8.6pt
+    const small = planPrint(rows, '¥', false, 'readable')
+    expect(small.density).toBe('normal')
+    expect(small.fontPt).toBeGreaterThanOrEqual(7.5)
+    expect(small.singlePage).toBe(true)
+
+    // 40 行：优先单页会压到 ultra（6.4pt），优先可读绝不使用低于 7.5pt 的档位
+    const rows40 = onePerson(mkUnits(40))
+    const single40 = planPrint(rows40, '¥', false, 'single')
+    expect(single40.density).toBe('ultra')
+    expect(single40.fontPt).toBeLessThan(7.5)
+    const readable40 = planPrint(rows40, '¥', false, 'readable')
+    expect(readable40.fontPt).toBeGreaterThanOrEqual(7.5)
+    expect(['normal', 'compact']).toContain(readable40.density)
+    expect(readable40.singlePage).toBe(false)
+    expect(readable40.estimatedPages).toBeGreaterThanOrEqual(2)
+
+    // HTML 同样遵守优先可读：使用 compact 多页，不出现 ultra
+    const html = buildPrintHtml({ ...baseInput, rows: rows40, densityMode: 'readable' })
+    expect(html).toMatch(/<body class="d-compact" data-density="compact" data-single-page="false" data-density-mode="readable"/)
+    expect(html).not.toContain('data-density="ultra"')
   })
 
   it('planPrint：少量数据单页；临界量压到 ultra 单页；超大量判定多页并给出估算页数', () => {

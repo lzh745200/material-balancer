@@ -6,19 +6,23 @@ import { formatMoney } from '@/utils/format'
 /**
  * 生成方案并统一反馈。工具栏与结果面板共用，
  * 避免「生成 + 提示」逻辑在两处漂移（此前超差提示会重复弹两次）。
+ * 计算在 Web Worker 中进行（无 Worker 环境自动降级同步），期间界面可显示进度并取消。
  */
 export function useGenerate(): {
-  generate: (strategy: AutoStrategy) => boolean
+  generate: (strategy: AutoStrategy) => Promise<boolean>
+  cancel: () => void
 } {
   const store = useProjectStore()
 
-  const generate = (strategy: AutoStrategy): boolean => {
+  const generate = async (strategy: AutoStrategy): Promise<boolean> => {
+    let applied: boolean
     try {
-      store.generateAllocation(strategy)
+      applied = await store.generateAllocationAsync(strategy)
     } catch (err) {
       ElMessage.error((err as Error).message || '生成方案失败')
       return false
     }
+    if (!applied) return false
     const stats = store.stats
     if (stats) {
       ElMessage.success(
@@ -35,5 +39,11 @@ export function useGenerate(): {
     return true
   }
 
-  return { generate }
+  const cancel = (): void => {
+    if (!store.generating) return
+    store.cancelGeneration()
+    ElMessage.info('已取消计算')
+  }
+
+  return { generate, cancel }
 }

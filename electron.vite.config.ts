@@ -45,6 +45,10 @@ export default defineConfig({
         '@': resolve('src/renderer/src')
       }
     },
+    // 分配算法 Worker 以 ES Module 形式输出，配合 new Worker(new URL(...), { type: 'module' })
+    worker: {
+      format: 'es'
+    },
     build: {
       rollupOptions: {
         input: { index: resolve('src/renderer/index.html') }

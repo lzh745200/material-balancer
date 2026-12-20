@@ -52,6 +52,12 @@ export default tseslint.config(
     rules: { 'no-console': 'off' }
   },
   {
+    // E2E 冒烟脚本：Node 环境运行，同时包含传给浏览器页面的 evaluate 回调（DOM 全局）
+    files: ['tests/e2e/**/*.mjs'],
+    languageOptions: { globals: { ...globals.node, ...globals.browser, ...globals.es2022 } },
+    rules: { 'no-console': 'off' }
+  },
+  {
     // electron-builder 打包钩子与 PPT 生成脚本：CJS 形式，Node 全局
     files: ['build/**/*.cjs', 'scripts/**/*.cjs'],
     languageOptions: { globals: { ...globals.node, ...globals.es2022 } },

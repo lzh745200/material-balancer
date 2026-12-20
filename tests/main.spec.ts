@@ -23,6 +23,8 @@ vi.mock('electron', () => ({
     }
   },
   app: {
+    isPackaged: false,
+    getAppPath: () => process.cwd(),
     getPath: (name: string) => (name === 'userData' ? state.userData : process.cwd())
   },
   dialog: { showOpenDialog: vi.fn(), showSaveDialog: vi.fn() },
@@ -244,5 +246,22 @@ describe('草稿与最近列表的边界防护', () => {
     const list = (await invokeHandlers.get(IPC.RecentsList)!(trustedEvent)) as string[]
     expect(list).toHaveLength(10)
     expect(list.every((p) => typeof p === 'string' && p.trim() !== '')).toBe(true)
+  })
+})
+
+describe('打印预览字体注入片段', () => {
+  it('可信窗口可获取内置字体 @font-face 片段，非可信窗口被拒绝', async () => {
+    registerIpcHandlers(() => true)
+    const css = (await invokeHandlers.get(IPC.PrintFontCss)!(trustedEvent)) as string
+    expect(typeof css).toBe('string')
+    // 仓库内置了思源黑体，开发环境应返回 @font-face 注入片段
+    expect(css).toContain('@font-face')
+    expect(css).toContain('NotoSansSC')
+
+    registerIpcHandlers(() => false)
+    const untrusted = {
+      sender: { id: 999, getURL: () => 'file:///tmp/untrusted.html' }
+    }
+    expect(() => invokeHandlers.get(IPC.PrintFontCss)!(untrusted)).toThrow(/非主窗口/)
   })
 })

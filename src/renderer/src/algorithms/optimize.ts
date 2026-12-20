@@ -1,4 +1,4 @@
-import type { Unit } from '@shared/types'
+import type { OptimizeObjective, Unit } from '@shared/types'
 
 export interface OptimizeOptions {
   /** 最大迭代轮数，默认 100 */
@@ -10,9 +10,8 @@ export interface OptimizeOptions {
    */
   maxOps?: number
   /**
-   * 应急止损（毫秒），默认 8000。仅在极端规模下可能命中，
-   * 命中时结果不再保证确定（会输出 console.warn）。
-   * 传入 Number.POSITIVE_INFINITY 可完全关闭墙钟止损（固定种子的随机模式用）。
+   * 墙钟止损（毫秒），默认不启用（Infinity）——默认结果完全由操作数预算决定，
+   * 同输入必同结果。仅在显式传入有限值时才按时间止损（命中时结果可能不确定并 console.warn）。
    */
   timeBudgetMs?: number
   /** 锁定的件：不作为移动 / 交换候选（手动锁定重优化用） */
@@ -22,6 +21,10 @@ export interface OptimizeOptions {
    * 缺省表示不限制。与 greedyAssignCapped 的 1e-9 容差保持一致。
    */
   cap?: number
+  /** 优化目标：range=最小化（最高-最低）差值（默认）；std=最小化方差（更均匀） */
+  objective?: OptimizeObjective
+  /** 进度回调（0~1），仅用于界面进度展示，不影响确定性结果 */
+  onProgress?: (progress: number) => void
 }
 
 export interface OptimizeResult {
@@ -79,8 +82,24 @@ export function optimizeAssignment(
     totalOf.set(owner, totalOf.get(owner)! + u.price)
   }
 
-  /** 计算当前差值（最高 - 最低） */
-  const diffOf = (): number => {
+  const objective: OptimizeObjective = options.objective ?? 'range'
+  const onProgress = options.onProgress
+  const totalSum = personIds.reduce((acc, id) => acc + totalOf.get(id)!, 0)
+  const mean = totalSum / personIds.length
+
+  /**
+   * 当前分配的目标函数值（越小越好）：
+   * range = 最高总价值 - 最低总价值；std = 各人总价值相对均值的平方和（方差的单调量）。
+   */
+  const costOf = (): number => {
+    if (objective === 'std') {
+      let sum = 0
+      for (const id of personIds) {
+        const d = totalOf.get(id)! - mean
+        sum += d * d
+      }
+      return sum
+    }
     let max = -Infinity
     let min = Infinity
     for (const id of personIds) {
@@ -92,10 +111,19 @@ export function optimizeAssignment(
   }
 
   /**
-   * 假设把两人（可相同）的总价值分别改为 aNew / bNew 后的差值。
+   * 假设把两人（可相同）的总价值分别改为 aNew / bNew 后的目标函数值。
    * 只有两个值变化，直接扫描一遍人员总价即可，无需复制 Map。
    */
-  const diffWith = (pa: string, aNew: number, pb: string, bNew: number): number => {
+  const costWith = (pa: string, aNew: number, pb: string, bNew: number): number => {
+    if (objective === 'std') {
+      let sum = 0
+      for (const id of personIds) {
+        const t = id === pa ? aNew : id === pb ? bNew : totalOf.get(id)!
+        const d = t - mean
+        sum += d * d
+      }
+      return sum
+    }
     let max = -Infinity
     let min = Infinity
     for (const id of personIds) {
@@ -107,14 +135,23 @@ export function optimizeAssignment(
   }
 
   let ops = 0
+  let lastProgress = -1
   const outOfBudget = (): boolean => ops >= maxOps
+  const reportProgress = (): void => {
+    if (!onProgress) return
+    const p = Math.min(1, ops / maxOps)
+    if (p >= 1 || p - lastProgress >= 0.02) {
+      lastProgress = p
+      onProgress(p)
+    }
+  }
   const locked = options.locked
   const cap = options.cap
 
   /** 枚举全部候选操作，返回改进量最大的一个（无改进返回 null） */
   const findBestOp = (): Op | null => {
     if (outOfBudget()) return null
-    const curDiff = diffOf()
+    const curCost = costOf()
     let best: Op | null = null
     let bestGain = EPS
 
@@ -132,7 +169,8 @@ export function optimizeAssignment(
         // 允许剩余模式：不能把任何人推过人均上限
         if (cap !== undefined && targetTotal + u.price > cap + CAP_EPS) continue
         ops++
-        const gain = curDiff - diffWith(owner, ownerTotal - u.price, target, targetTotal + u.price)
+        if ((ops & 2047) === 0) reportProgress()
+        const gain = curCost - costWith(owner, ownerTotal - u.price, target, targetTotal + u.price)
         if (gain > bestGain) {
           bestGain = gain
           best = { gain, kind: 'move', unitId: u.unitId, toPerson: target }
@@ -162,7 +200,8 @@ export function optimizeAssignment(
             // 允许剩余模式：交换后双方都不得越过人均上限
             if (cap !== undefined && (newA > cap + CAP_EPS || newB > cap + CAP_EPS)) continue
             ops++
-            const gain = curDiff - diffWith(paId, newA, pbId, newB)
+            if ((ops & 2047) === 0) reportProgress()
+            const gain = curCost - costWith(paId, newA, pbId, newB)
             if (gain > bestGain) {
               bestGain = gain
               best = { gain, kind: 'swap', unitA: ua, unitB: ub }
@@ -174,13 +213,13 @@ export function optimizeAssignment(
     return best
   }
 
-  const timeBudgetMs = options.timeBudgetMs ?? 8000
+  const timeBudgetMs = options.timeBudgetMs ?? Number.POSITIVE_INFINITY
   const hardDeadline = Number.isFinite(timeBudgetMs)
     ? Date.now() + timeBudgetMs
     : Number.POSITIVE_INFINITY
   while (result.passes < maxPasses) {
     if (Date.now() >= hardDeadline) {
-      console.warn('[optimize] 命中应急时间止损，本次结果可能不确定')
+      console.warn('[optimize] 命中显式设置的墙钟止损，本次结果可能不确定')
       break
     }
     const op = findBestOp()
@@ -217,5 +256,6 @@ export function optimizeAssignment(
     result.passes++
     result.improved = true
   }
+  onProgress?.(1)
   return result
 }

@@ -97,6 +97,12 @@ export const MAX_TITLE = 100
 export const MAX_REMARK = 500
 export const MAX_CURRENCY = 8
 
+/** 打印排版偏好：single=优先单页（允许收紧到极小字号）；readable=优先可读（字号不低于约 7.5pt） */
+export type PrintDensityMode = 'single' | 'readable'
+
+/** 局部优化目标：range=最小化最大差值；std=最小化方差（更均匀） */
+export type OptimizeObjective = 'range' | 'std'
+
 /* ---------------- IPC 结果类型 ---------------- */
 
 /** 应用菜单 / 快捷键动作（主进程菜单 → 渲染进程） */
@@ -167,6 +173,8 @@ export const IPC = {
   RecentsRemove: 'recents:remove',
   ExportPdf: 'export:pdf',
   ExportPrint: 'export:print',
+  /** 打印预览所需的 @font-face 注入片段（与 PDF 导出使用同一内置字体） */
+  PrintFontCss: 'print:font-css',
   ExportCsv: 'export:csv',
   ExportXlsx: 'export:xlsx',
   ExportTemplate: 'export:template',
@@ -204,6 +212,8 @@ export interface Api {
   exportPdf(html: string, defaultName: string, pageNumbers?: boolean): Promise<SaveResult>
   /** 调起系统打印对话框 */
   printHtml(html: string): Promise<{ error?: string }>
+  /** 打印预览用内置字体注入片段（主进程读取随包字体后返回 <style>） */
+  printFontCss(): Promise<string>
   /** 导出 CSV */
   exportCsv(content: string, defaultName: string): Promise<SaveResult>
   /** 导出 XLSX（分配明细 + 按人汇总双 sheet） */

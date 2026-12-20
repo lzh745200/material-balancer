@@ -300,8 +300,18 @@ export function useProjectActions() {
       remark: store.remark,
       currency: store.currency,
       rows,
-      generatedAt: formatDateTime(new Date())
+      generatedAt: formatDateTime(new Date()),
+      densityMode: store.printDensityMode
     })
+  }
+
+  function planRows(rows: ReturnType<typeof buildRows>) {
+    return planPrint(
+      rows,
+      store.currency,
+      store.remark.trim().length > 0,
+      store.printDensityMode
+    )
   }
 
   async function onExportPdf(): Promise<void> {
@@ -310,10 +320,15 @@ export function useProjectActions() {
     const rows = buildRows()
     // 内容确实放不进一页时强制附加页码（表头由模板 <thead> 每页自动重复），
     // 避免多页表格出现无页码、难以核对的问题；单页时仍尊重用户设置。
-    const plan = planPrint(rows, store.currency, store.remark.trim().length > 0)
+    const plan = planRows(rows)
     const withPageNumbers = store.printPageNumbers || !plan.singlePage
     if (!plan.singlePage && !store.printPageNumbers) {
       ElMessage.info(`内容约 ${plan.estimatedPages} 页，已自动附加页码并逐页重复表头。`)
+    }
+    if (plan.density === 'ultra') {
+      ElMessage.info(
+        '为放进单页已自动使用极小字号（约 6.4pt）；可在「打印预览」中切换为「优先可读」。'
+      )
     }
     const res = await window.api.exportPdf(
       buildHtml(rows),

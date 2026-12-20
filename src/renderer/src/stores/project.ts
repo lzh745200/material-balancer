@@ -2,7 +2,9 @@ import { defineStore } from 'pinia'
 import type {
   AllocationScheme,
   Material,
+  OptimizeObjective,
   Person,
+  PrintDensityMode,
   ProjectFile,
   Unit
 } from '@shared/types'
@@ -21,13 +23,13 @@ import { validateProjectDetailed, DEFAULT_TITLE } from '@shared/validate'
 import { clipText, normalizeName, round2 } from '@shared/util'
 import {
   computeStats,
-  distribute,
   expandUnits,
-  greedyAssignCapped,
-  optimizeAssignment,
   type AutoStrategy,
   type GlobalStats
 } from '@/algorithms'
+import { cancelAllocation, isAbortError, runAllocation, workerAvailable } from '@/workers/client'
+import { computeAllocation } from '@/workers/compute'
+import type { AllocationRequest } from '@/workers/protocol'
 import { uid } from '@/utils/id'
 import { formatDate } from '@/utils/format'
 
@@ -35,6 +37,8 @@ import { formatDate } from '@/utils/format'
 export { DEFAULT_TITLE }
 
 const HISTORY_LIMIT = 50
+/** 撤销 / 重做历史的总内存预算（字节，近似按 UTF-16 JSON 长度 × 2 估算） */
+const HISTORY_BUDGET_BYTES = 48 * 1024 * 1024
 const SCHEME_LIMIT = MAX_SCHEMES
 
 interface Snapshot {
@@ -79,6 +83,12 @@ function deepClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
+/** 深拷贝并同时估算体积（JSON 字符串按 UTF-16 每字符 2 字节计），用于历史内存预算 */
+function cloneWithSize<T>(value: T): { data: T; bytes: number } {
+  const json = JSON.stringify(value)
+  return { data: JSON.parse(json) as T, bytes: json.length * 2 }
+}
+
 /**
  * 项目主 store：物资 + 人员 + 分配方案 + 文件状态 + 撤销重做。
  * 一切可撤销的修改都先调用 pushHistory() 记录快照。
@@ -93,18 +103,34 @@ export const useProjectStore = defineStore('project', {
     ...emptySnapshot(),
     past: [] as Snapshot[],
     future: [] as Snapshot[],
+    /** 与 past / future 一一对应的快照体积（字节），用于按内存预算淘汰最旧历史 */
+    pastSizes: [] as number[],
+    futureSizes: [] as number[],
+    historyBudgetBytes: HISTORY_BUDGET_BYTES,
+    /** 每次可撤销修改 / 撤销重做 / 新建 / 打开都会递增，用于丢弃异步计算期间已过期的结果 */
+    dataRevision: 0,
     draftSavedAt: '' as string,
     /* ----- 分配偏好（会话级，不随项目文件保存） ----- */
     /** 允许剩余：每人不超过平均价值，装不下的件留作未分配 */
     allowSurplus: false,
+    /** 允许剩余时自定义每人上限（null = 按人均价值） */
+    surplusCap: null as number | null,
     /** 优化策略最大轮数 */
     optimizeMaxPasses: 100,
+    /** 局部优化目标：range=最小化最大差值；std=最小化方差 */
+    optimizeObjective: 'range' as OptimizeObjective,
     /** 随机模式重启次数 */
     randomRestarts: 24,
     /** 随机种子（null = 每次随机） */
     randomSeed: null as number | null,
     /** 导出 PDF 时附加页码页脚 */
-    printPageNumbers: true
+    printPageNumbers: true,
+    /** 打印排版偏好：single=优先单页；readable=优先可读（字号不低于约 7.5pt） */
+    printDensityMode: 'single' as PrintDensityMode,
+    /* ----- 异步生成状态（Worker 计算中，仅界面使用） ----- */
+    generating: false,
+    generateProgress: 0,
+    generateStage: '' as string
   }),
 
   getters: {
@@ -232,6 +258,14 @@ export const useProjectStore = defineStore('project', {
       return state.future.length > 0
     },
 
+    /** 当前撤销 / 重做历史占用的近似内存（字节） */
+    historyBytes(state): number {
+      let total = 0
+      for (const n of state.pastSizes) total += n
+      for (const n of state.futureSizes) total += n
+      return total
+    },
+
     /**
      * 默认文件名（不含扩展名）。标题可能来自外部文件：控制字符、换行、
      * Windows 非法字符、结尾的点/空格与超长都会让保存/导出对话框拿不到合法路径，
@@ -258,7 +292,11 @@ export const useProjectStore = defineStore('project', {
     /* ---------- 撤销 / 重做 ---------- */
 
     snapshot(): Snapshot {
-      return deepClone({
+      return this.snapshotWithSize().data
+    },
+
+    snapshotWithSize(): { data: Snapshot; bytes: number } {
+      return cloneWithSize({
         title: this.title,
         issuer: this.issuer,
         remark: this.remark,
@@ -270,10 +308,28 @@ export const useProjectStore = defineStore('project', {
       })
     },
 
+    /** 按条数上限与总内存预算淘汰最旧历史（至少保留 1 条，保证最近一步可撤销） */
+    trimHistory(list: Snapshot[], sizes: number[]): void {
+      while (list.length > HISTORY_LIMIT) {
+        list.shift()
+        sizes.shift()
+      }
+      let total = sizes.reduce((acc, n) => acc + n, 0)
+      while (total > this.historyBudgetBytes && list.length > 1) {
+        list.shift()
+        const removed = sizes.shift() ?? 0
+        total -= removed
+      }
+    },
+
     pushHistory(): void {
-      this.past.push(this.snapshot())
-      if (this.past.length > HISTORY_LIMIT) this.past.shift()
+      const snap = this.snapshotWithSize()
+      this.past.push(snap.data)
+      this.pastSizes.push(snap.bytes)
+      this.trimHistory(this.past, this.pastSizes)
       this.future = []
+      this.futureSizes = []
+      this.dataRevision++
       // 一切可撤销的前向修改都经此记录快照，统一在此标记「有未保存修改」，
       // 驱动关窗确认、状态栏「● 未保存」与新建/打开前的丢弃确认。
       this.dirty = true
@@ -293,12 +349,17 @@ export const useProjectStore = defineStore('project', {
       if (this.activeSchemeId && !this.schemes.some((x) => x.id === this.activeSchemeId)) {
         this.activeSchemeId = this.schemes.length ? this.schemes[this.schemes.length - 1].id : null
       }
+      this.dataRevision++
     },
 
     undo(): void {
       const snap = this.past.pop()
       if (!snap) return
-      this.future.push(this.snapshot())
+      this.pastSizes.pop()
+      const cur = this.snapshotWithSize()
+      this.future.push(cur.data)
+      this.futureSizes.push(cur.bytes)
+      this.trimHistory(this.future, this.futureSizes)
       this.restore(snap)
       this.dirty = true
     },
@@ -306,7 +367,11 @@ export const useProjectStore = defineStore('project', {
     redo(): void {
       const snap = this.future.pop()
       if (!snap) return
-      this.past.push(this.snapshot())
+      this.futureSizes.pop()
+      const cur = this.snapshotWithSize()
+      this.past.push(cur.data)
+      this.pastSizes.push(cur.bytes)
+      this.trimHistory(this.past, this.pastSizes)
       this.restore(snap)
       this.dirty = true
     },
@@ -328,9 +393,21 @@ export const useProjectStore = defineStore('project', {
     },
 
     newProject(): void {
-      Object.assign(this, emptySnapshot(), { past: [], future: [], draftSavedAt: '' })
+      // 生成/优化进行中时新建：终止后台任务，避免过期结果在之后弹出错误提示
+      if (this.generating) cancelAllocation()
+      Object.assign(this, emptySnapshot(), {
+        past: [],
+        future: [],
+        pastSizes: [],
+        futureSizes: [],
+        draftSavedAt: '',
+        generating: false,
+        generateProgress: 0,
+        generateStage: ''
+      })
       this.filePath = null
       this.dirty = false
+      this.dataRevision++
     },
 
     /**
@@ -341,6 +418,8 @@ export const useProjectStore = defineStore('project', {
       const result = validateProjectDetailed(data)
       if (!result.ok) throw new Error(result.reason)
       const project = result.project
+      // 打开其他项目时终止仍在进行的后台生成，避免过期任务继续占用资源
+      if (this.generating) cancelAllocation()
       this.title = project.title
       this.issuer = project.issuer
       this.remark = project.remark
@@ -352,8 +431,14 @@ export const useProjectStore = defineStore('project', {
       this.filePath = filePath
       this.past = []
       this.future = []
+      this.pastSizes = []
+      this.futureSizes = []
       this.dirty = false
       this.draftSavedAt = ''
+      this.generating = false
+      this.generateProgress = 0
+      this.generateStage = ''
+      this.dataRevision++
     },
 
     markSaved(filePath: string): void {
@@ -548,27 +633,44 @@ export const useProjectStore = defineStore('project', {
 
     /* ---------- 分配方案 ---------- */
 
-    /** 生成新方案（自动策略）。物资超限 / 无参与人员时抛出异常，由调用方提示。 */
-    generateAllocation(strategy: AutoStrategy): void {
+    /** 校验并构造分配请求（同步与 Worker 共用；非法状态抛错，不产生副作用） */
+    buildGenerateRequest(strategy: AutoStrategy): AllocationRequest {
       if (!this.materials.length) throw new Error('没有可分配的物资，请先添加或导入物资')
       // 只让 active !== false 的人参与均衡
       const participants = this.people.filter((p) => p.active !== false)
       if (!participants.length) {
         throw new Error('没有参与分配的人员，请在人员卡片上打开「参与分配」开关')
       }
-      // 先计算再入历史：抛异常时不产生任何状态变化
-      const units = expandUnits(this.materials)
-      let assignment: Record<string, string>
+      const materials: Material[] = this.materials.map((m) => ({
+        id: m.id,
+        name: m.name,
+        price: m.price,
+        quantity: m.quantity
+      }))
       if (this.allowSurplus) {
-        // 允许剩余：每人不超过人均价值，装不下的件留作未分配
+        // 允许剩余：每人不超过上限（默认人均价值，可自定义），装不下的件留作未分配
+        const personIds = participants.map((p) => p.id)
+        const units = expandUnits(materials)
         const totalValue = units.reduce((acc, u) => acc + u.price, 0)
-        assignment = greedyAssignCapped(units, participants.map((p) => p.id), totalValue / participants.length)
-      } else {
-        assignment = distribute(this.materials, participants, strategy, {
-          optimize: { maxPasses: this.optimizeMaxPasses },
-          random: { restarts: this.randomRestarts, seed: this.randomSeed ?? undefined }
-        }).assignment
+        const cap = this.surplusCap ?? totalValue / personIds.length
+        return { kind: 'surplus', materials, personIds, cap }
       }
+      const people: Person[] = participants.map((p) => ({ id: p.id, name: p.name }))
+      return {
+        kind: 'distribute',
+        materials,
+        people,
+        strategy,
+        options: {
+          optimize: { maxPasses: this.optimizeMaxPasses, objective: this.optimizeObjective },
+          random: { restarts: this.randomRestarts, seed: this.randomSeed ?? undefined }
+        }
+      }
+    },
+
+    /** 将一次已完成的分配结果写入当前方案（记录历史、编号、未分配池） */
+    applyGeneratedAssignment(strategy: AutoStrategy, assignment: Record<string, string>): void {
+      const units = expandUnits(this.materials)
       // 记录明确留在未分配池的件：方案生成后池中的件不算「失效」，
       // 只有生成后才新增的件（不在 assignment 也不在 poolUnits）才会触发失效判定
       const poolUnits = units.filter((u) => !assignment[u.unitId]).map((u) => u.unitId)
@@ -590,6 +692,55 @@ export const useProjectStore = defineStore('project', {
       this.schemes.push(scheme)
       if (this.schemes.length > SCHEME_LIMIT) this.schemes.shift()
       this.activeSchemeId = scheme.id
+    },
+
+    /** 同步生成方案（主线程；测试与无 Worker 环境使用）。物资超限 / 无参与人员时抛错 */
+    generateAllocation(strategy: AutoStrategy): void {
+      const request = this.buildGenerateRequest(strategy)
+      const { assignment } = computeAllocation(request)
+      this.applyGeneratedAssignment(strategy, assignment)
+    },
+
+    /**
+     * 异步生成方案：在 Web Worker 中计算，主线程不冻结，可显示进度并取消。
+     * 生成期间数据被修改（dataRevision 变化）时丢弃过期结果，避免方案引用已不存在的件。
+     * 返回是否真正应用了新方案；取消返回 false。
+     */
+    async generateAllocationAsync(strategy: AutoStrategy): Promise<boolean> {
+      if (this.generating) return false
+      const request = this.buildGenerateRequest(strategy)
+      if (!workerAvailable()) {
+        const { assignment } = computeAllocation(request)
+        this.applyGeneratedAssignment(strategy, assignment)
+        return true
+      }
+      const revision = this.dataRevision
+      this.generating = true
+      this.generateProgress = 0
+      this.generateStage = '正在生成方案…'
+      try {
+        const outcome = await runAllocation(request, (p) => {
+          this.generateProgress = Math.max(0, Math.min(1, p))
+        })
+        if (revision !== this.dataRevision) {
+          throw new Error('生成期间数据已发生变化，已丢弃本次结果，请重新生成')
+        }
+        this.applyGeneratedAssignment(strategy, outcome.assignment)
+        return true
+      } catch (err) {
+        if (isAbortError(err)) return false
+        throw err
+      } finally {
+        this.generating = false
+        this.generateProgress = 0
+        this.generateStage = ''
+      }
+    },
+
+    /** 取消正在进行的异步生成 / 重新优化（终止 Worker，静默返回） */
+    cancelGeneration(): void {
+      if (!this.generating) return
+      cancelAllocation()
     },
 
     /**
@@ -646,30 +797,88 @@ export const useProjectStore = defineStore('project', {
       scheme.lockedUnits = locked.size ? [...locked] : undefined
     },
 
+    /** 校验并构造重新优化请求（同步 / Worker 共用） */
+    buildReoptimizeRequest(): Extract<AllocationRequest, { kind: 'reoptimize' }> {
+      const scheme = this.activeScheme
+      if (!scheme) throw new Error('当前没有可优化的方案')
+      const ids = this.people.filter((p) => p.active !== false).map((p) => p.id)
+      if (ids.length < 2) throw new Error('参与分配的人员不足 2 人，无法优化')
+      const units: Unit[] = this.units.map((u) => ({ ...u }))
+      // 「允许剩余」模式必须继续遵守每人上限（默认人均，可自定义），不能借重新优化把某人推过上限
+      const cap = this.allowSurplus
+        ? (this.surplusCap ?? units.reduce((acc, u) => acc + u.price, 0) / ids.length)
+        : undefined
+      return {
+        kind: 'reoptimize',
+        assignment: { ...scheme.assignment },
+        units,
+        personIds: ids,
+        options: {
+          maxPasses: this.optimizeMaxPasses,
+          locked: scheme.lockedUnits ? [...scheme.lockedUnits] : undefined,
+          cap,
+          objective: this.optimizeObjective
+        }
+      }
+    },
+
+    applyReoptimizedAssignment(assignment: Record<string, string>): void {
+      const scheme = this.activeScheme
+      if (!scheme) return
+      this.pushHistory()
+      scheme.assignment = assignment
+    },
+
     /**
-     * 在当前方案上重新优化：保留锁定件的归属，
+     * 在当前方案上同步重新优化：保留锁定件的归属，
      * 其余件通过局部搜索继续缩小差距（不新建方案）。
      * 返回是否真的发生了改进，供界面给出准确反馈。
      */
     reoptimizeCurrent(): boolean {
-      const scheme = this.activeScheme
-      if (!scheme) return false
-      const ids = this.people.filter((p) => p.active !== false).map((p) => p.id)
-      if (ids.length < 2) throw new Error('参与分配的人员不足 2 人，无法优化')
-      const units = this.units
-      // 「允许剩余」模式必须继续遵守人均上限，不能借重新优化把某人推过上限
-      const cap = this.allowSurplus
-        ? units.reduce((acc, u) => acc + u.price, 0) / ids.length
-        : undefined
-      const result = optimizeAssignment(scheme.assignment, units, ids, {
-        maxPasses: this.optimizeMaxPasses,
-        locked: new Set(scheme.lockedUnits ?? []),
-        cap
-      })
-      if (!result.improved) return false
-      this.pushHistory()
-      scheme.assignment = result.assignment
+      if (!this.activeScheme) return false
+      const request = this.buildReoptimizeRequest()
+      const outcome = computeAllocation(request)
+      if (!outcome.improved) return false
+      this.applyReoptimizedAssignment(outcome.assignment)
       return true
+    },
+
+    /**
+     * 异步重新优化（Worker 计算，可显示进度并取消）。
+     * 返回：true=有改进并写入方案；false=已最优/无法改进；null=用户取消。
+     */
+    async reoptimizeCurrentAsync(): Promise<boolean | null> {
+      if (this.generating) return false
+      if (!this.activeScheme) return false
+      const request = this.buildReoptimizeRequest()
+      if (!workerAvailable()) {
+        const outcome = computeAllocation(request)
+        if (!outcome.improved) return false
+        this.applyReoptimizedAssignment(outcome.assignment)
+        return true
+      }
+      const revision = this.dataRevision
+      this.generating = true
+      this.generateProgress = 0
+      this.generateStage = '正在重新优化…'
+      try {
+        const outcome = await runAllocation(request, (p) => {
+          this.generateProgress = Math.max(0, Math.min(1, p))
+        })
+        if (revision !== this.dataRevision) {
+          throw new Error('优化期间数据已发生变化，已丢弃本次结果，请重试')
+        }
+        if (!outcome.improved) return false
+        this.applyReoptimizedAssignment(outcome.assignment)
+        return true
+      } catch (err) {
+        if (isAbortError(err)) return null
+        throw err
+      } finally {
+        this.generating = false
+        this.generateProgress = 0
+        this.generateStage = ''
+      }
     },
 
     /** 解锁当前方案的全部锁定件 */
@@ -709,14 +918,24 @@ export const useProjectStore = defineStore('project', {
     /** 更新分配 / 打印偏好（会话级，不进入撤销历史、不随项目保存） */
     setAlgoPrefs(patch: {
       allowSurplus?: boolean
+      surplusCap?: number | null
       optimizeMaxPasses?: number
+      optimizeObjective?: OptimizeObjective
       randomRestarts?: number
       randomSeed?: number | null
       printPageNumbers?: boolean
+      printDensityMode?: PrintDensityMode
     }): void {
       if (patch.allowSurplus !== undefined) this.allowSurplus = patch.allowSurplus
+      if (patch.surplusCap !== undefined) {
+        const v = patch.surplusCap === null ? null : round2(Number(patch.surplusCap))
+        this.surplusCap = v !== null && Number.isFinite(v) && v > 0 && v <= MAX_PRICE ? v : null
+      }
       if (patch.optimizeMaxPasses !== undefined && Number.isFinite(patch.optimizeMaxPasses)) {
         this.optimizeMaxPasses = Math.min(500, Math.max(1, Math.floor(patch.optimizeMaxPasses)))
+      }
+      if (patch.optimizeObjective !== undefined) {
+        this.optimizeObjective = patch.optimizeObjective === 'std' ? 'std' : 'range'
       }
       if (patch.randomRestarts !== undefined && Number.isFinite(patch.randomRestarts)) {
         this.randomRestarts = Math.min(100, Math.max(0, Math.floor(patch.randomRestarts)))
@@ -728,6 +947,9 @@ export const useProjectStore = defineStore('project', {
             : null
       }
       if (patch.printPageNumbers !== undefined) this.printPageNumbers = patch.printPageNumbers
+      if (patch.printDensityMode !== undefined) {
+        this.printDensityMode = patch.printDensityMode === 'readable' ? 'readable' : 'single'
+      }
     },
 
     updateSettings(patch: {

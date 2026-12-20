@@ -856,3 +856,113 @@ describe('数据边界与导入清洗', () => {
     expect(name.startsWith('😀'.repeat(60))).toBe(true)
   })
 })
+
+describe('自定义每人上限、优化目标与排版偏好（会话级偏好）', () => {
+  it('允许剩余支持自定义每人上限，重新优化同样遵守该上限', () => {
+    const store = useProjectStore()
+    store.addMaterial('甲', 20, 2)
+    store.addMaterial('乙', 20, 1)
+    store.addMaterial('丙', 10, 1)
+    store.addPerson('张三')
+    store.addPerson('李四')
+    store.setAlgoPrefs({ allowSurplus: true, surplusCap: 30 })
+    expect(store.surplusCap).toBe(30)
+    store.generateAllocation('greedy')
+    const totals = store.stats!.totals.map((t) => t.total)
+    expect(totals.every((t) => t <= 30 + 1e-9)).toBe(true)
+    // 20→张三，20→李四，10→张三（30），第三件 20 谁都装不下 → 留在未分配池
+    expect(totals).toEqual([30, 20])
+    expect(store.unassignedCount).toBe(1)
+
+    // 重新优化不能越过 30 的上限
+    store.reoptimizeCurrent()
+    const after = store.stats!.totals.map((t) => t.total)
+    expect(after.every((t) => t <= 30 + 1e-9)).toBe(true)
+    expect(after).toEqual([30, 20])
+
+    // 非法上限归一化为 null（回退到人均价值）
+    store.setAlgoPrefs({ surplusCap: -5 })
+    expect(store.surplusCap).toBeNull()
+    store.setAlgoPrefs({ surplusCap: 12.345 })
+    expect(store.surplusCap).toBe(12.35)
+    store.setAlgoPrefs({ surplusCap: Number.NaN })
+    expect(store.surplusCap).toBeNull()
+  })
+
+  it('优化目标可选方差最小化，并传入生成请求；结果确定', () => {
+    const store = useProjectStore()
+    store.addMaterial('甲', 9, 1)
+    store.addMaterial('乙', 8, 1)
+    store.addMaterial('丙', 7, 1)
+    store.addMaterial('丁', 6, 1)
+    store.addMaterial('戊', 5, 1)
+    store.addPerson('张三')
+    store.addPerson('李四')
+    store.addPerson('王五')
+    store.setAlgoPrefs({ optimizeObjective: 'std' })
+    expect(store.optimizeObjective).toBe('std')
+    const req = store.buildGenerateRequest('optimized')
+    expect(req.kind).toBe('distribute')
+    if (req.kind === 'distribute') {
+      expect(req.options?.optimize?.objective).toBe('std')
+    }
+    store.generateAllocation('optimized')
+    store.generateAllocation('optimized')
+    expect(store.schemes).toHaveLength(2)
+    expect(store.schemes[0].assignment).toEqual(store.schemes[1].assignment)
+
+    store.setAlgoPrefs({ optimizeObjective: 'range' })
+    expect(store.optimizeObjective).toBe('range')
+  })
+
+  it('排版偏好默认优先单页，可切换优先可读，非法值回退 single', () => {
+    const store = useProjectStore()
+    expect(store.printDensityMode).toBe('single')
+    store.setAlgoPrefs({ printDensityMode: 'readable' })
+    expect(store.printDensityMode).toBe('readable')
+    store.setAlgoPrefs({ printDensityMode: 'weird' as never })
+    expect(store.printDensityMode).toBe('single')
+  })
+})
+
+describe('撤销历史内存预算', () => {
+  it('超过内存预算时淘汰最旧快照，最近一步仍可撤销/重做', () => {
+    const store = useProjectStore()
+    store.historyBudgetBytes = 6000
+    for (let i = 0; i < 20; i++) store.addMaterial(`物资${i}`, i + 1, 1)
+    expect(store.materials).toHaveLength(20)
+    expect(store.past.length).toBeLessThan(20)
+    expect(store.past.length).toBeGreaterThan(0)
+    expect(store.historyBytes).toBeLessThanOrEqual(store.historyBudgetBytes)
+    expect(store.canUndo).toBe(true)
+
+    store.undo()
+    expect(store.materials).toHaveLength(19)
+    expect(store.canRedo).toBe(true)
+    store.redo()
+    expect(store.materials).toHaveLength(20)
+    expect(store.materials[19].name).toBe('物资19')
+  })
+
+  it('预算极小时至少保留最近一条快照，不会丢失撤销能力', () => {
+    const store = useProjectStore()
+    store.historyBudgetBytes = 1
+    store.addMaterial('A', 1, 1)
+    store.addMaterial('B', 2, 1)
+    expect(store.past).toHaveLength(1)
+    store.undo()
+    expect(store.materials).toHaveLength(1)
+    expect(store.materials[0].name).toBe('A')
+  })
+
+  it('条数上限仍为 50，且 pastSizes 与 past 一一对应', () => {
+    const store = useProjectStore()
+    for (let i = 0; i < 60; i++) store.addMaterial(`物资${i}`, 1, 1)
+    expect(store.past).toHaveLength(50)
+    expect(store.pastSizes).toHaveLength(50)
+    expect(store.historyBytes).toBeGreaterThan(0)
+    expect(store.historyBytes).toBe(
+      store.pastSizes.reduce((acc, n) => acc + n, 0)
+    )
+  })
+})

@@ -12,3 +12,4 @@ dist/
 .zcode/
 .workbuddy/
 .workbuddy-ai/
+.vitest-report.json
