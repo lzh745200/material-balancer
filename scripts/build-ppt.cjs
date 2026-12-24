@@ -75,7 +75,7 @@ function arrow(s, x, y, w, color = PRIMARY) {
   s.addText("把每一份物资，都分得明明白白", { x: 0, y: 2.72, w: W, h: 0.5, fontSize: 20, fontFace: F, color: PRIM_SOFT, align: "center", charSpacing: 2, margin: 0 });
   s.addText("系统介绍 · 从功能到架构", { x: 0, y: 4.55, w: W, h: 0.4, fontSize: 16, fontFace: F, color: PRIM_SOFT, align: "center", margin: 0 });
   s.addShape(p.shapes.ROUNDED_RECTANGLE, { x: 5.99, y: 5.15, w: 1.35, h: 0.46, fill: { color: "12574F" }, rectRadius: 0.23, line: { type: "none" } });
-  s.addText("v1.2.0", { x: 5.99, y: 5.15, w: 1.35, h: 0.46, fontSize: 15, bold: true, fontFace: F, color: WHITE, align: "center", valign: "middle", margin: 0 });
+  s.addText("v1.3.0", { x: 5.99, y: 5.15, w: 1.35, h: 0.46, fontSize: 15, bold: true, fontFace: F, color: WHITE, align: "center", valign: "middle", margin: 0 });
   s.addText("完全离线 · Windows x64 / 麒麟 V10 x64、ARM64", { x: 0, y: 6.55, w: W, h: 0.35, fontSize: 13, fontFace: F, color: PRIM_SOFT, align: "center", margin: 0 });
   s.addNotes("开场：一句话定位——把一份物资清单尽量公平地分给一群人，并生成可打印的 A4 签收表。强调完全离线。");
 })();
@@ -191,7 +191,7 @@ divider("01", "项目概述", ["项目定位", "解决的问题", "核心特性"
   stat(s, M, 4.55, 3.9, "2", "平台安装包（Win x64 / 麒麟 ARM64）");
   stat(s, 4.72, 4.55, 3.9, "100%", "离线运行，数据不出本机");
   stat(s, 8.88, 4.55, 3.9, "50", "步撤销 / 重做");
-  s.addText("数据来源：vitest 实测与 GitHub Actions CI（2026-12，v1.2.0）", { x: M, y: 6.55, w: 9, h: 0.32, fontSize: 12, fontFace: F, color: MUTED, margin: 0 });
+  s.addText("数据来源：vitest 实测与 GitHub Actions CI（2026-12，v1.3.0）", { x: M, y: 6.55, w: 9, h: 0.32, fontSize: 12, fontFace: F, color: MUTED, margin: 0 });
 })();
 
 /* =============== 8 章节页 02 =============== */
@@ -593,9 +593,9 @@ divider("03", "导入导出与打印", ["格式容错", "数据安检", "Excel /
   const s = slide();
   header(s, "EXPORT", "一次分配，三种出口");
   const cards3 = [
-    ["A4 横向 PDF", ["printToPDF 原生渲染", "九列分组表头 + 全边框 + 姓名合并", "单页优先，多页重复表头 + 页码", "直接发送存档 / 打印"], true],
+    ["A4 横向 PDF", ["printToPDF 原生渲染", "八列单行表头 + 完整边框 + 姓名合并", "单页优先，多页重复表头 + 页码", "直接发送存档 / 打印"], true],
     ["Excel 双表", ["「分配明细」逐人逐件", "「按人汇总」件数 + 总价值", "打开即可二次加工", "适合财务对账"], false],
-    ["CSV 明细", ["UTF-8 BOM，Excel 直开不乱码", "与发放表同九列，姓名不重复", "防公式注入（= 开头转义）", "通用性最强的交换格式"], false]
+    ["CSV 明细", ["UTF-8 BOM，Excel 直开不乱码", "与发放表同八列，姓名不重复", "防公式注入（= 开头转义）", "通用性最强的交换格式"], false]
   ];
   cards3.forEach(([t, pts, hl], i) => {
     const x = M + i * 4.18;
@@ -609,10 +609,10 @@ divider("03", "导入导出与打印", ["格式容错", "数据安检", "Excel /
 /* =============== 26 A4 打印模板 =============== */
 (() => {
   const s = slide();
-  header(s, "PRINT 1/2", "A4 横向发放表：单页优先 · 分组表头 · 导出即打印");
+  header(s, "PRINT 1/2", "A4 横向发放表：八列单行表头 · 完整边框 · 导出即打印");
   s.addText("制表单位：某某单位工会", { x: M, y: 1.42, w: 5, h: 0.28, fontSize: 11, fontFace: F, color: TEXT, margin: 0 });
-  s.addText("制表时间：2026-12-20 18:00", { x: W - M - 3.6, y: 1.42, w: 3.6, h: 0.28, fontSize: 11, fontFace: F, color: TEXT, align: "right", margin: 0 });
-  const colW = [0.75, 1.1, 2.65, 1.15, 0.85, 1.3, 1.3, 1.5, 1.63];
+  s.addText("制表时间：2026-12-24 21:30", { x: W - M - 3.6, y: 1.42, w: 3.6, h: 0.28, fontSize: 11, fontFace: F, color: TEXT, align: "right", margin: 0 });
+  const colW = [0.62, 0.92, 2.28, 0.98, 0.68, 1.10, 0.95, 1.10];
   const colX = [];
   let acc = M;
   colW.forEach((w) => {
@@ -620,8 +620,7 @@ divider("03", "导入导出与打印", ["格式容错", "数据安检", "Excel /
     acc += w;
   });
   const y1 = 1.78;
-  const hH = 0.34;
-  const hH2 = 0.34;
+  const hH = 0.4;
   const rect = (x, y, w, h, fill, text, opts = {}) => {
     s.addShape(p.shapes.RECTANGLE, { x, y, w, h, fill: { color: fill }, line: { color: "9FB3B0", width: 1 } });
     if (text) {
@@ -640,21 +639,20 @@ divider("03", "导入导出与打印", ["格式容错", "数据安检", "Excel /
       });
     }
   };
-  // 左侧固定列（跨两行）
-  rect(colX[0], y1, colW[0], hH + hH2, PRIMARY, "序号", { color: WHITE, bold: true });
-  rect(colX[1], y1, colW[1], hH + hH2, PRIMARY, "姓名", { color: WHITE, bold: true });
-  // 右侧分组表头
-  rect(colX[2], y1, colW[2] + colW[3] + colW[4] + colW[5] + colW[6], hH, "0F5F58", "物资及单价 / 合计", { color: WHITE, bold: true, size: 11 });
-  rect(colX[7], y1, colW[7] + colW[8], hH, ACCENT, "签领及备注", { color: WHITE, bold: true, size: 11 });
-  ["物资名称", "单价", "数量", "金额", "合计", "签领", "备注"].forEach((t, i) => {
-    rect(colX[i + 2], y1 + hH, colW[i + 2], hH2, i >= 5 ? "FBF3E4" : "DCEBE9", t, { bold: true, size: 10 });
+  // 单行八列表头：序号 / 姓名 在前，其余依次排列
+  ["序号", "姓名", "物资名称", "单价", "数量", "总计", "签领", "备注"].forEach((t, i) => {
+    rect(colX[i], y1, colW[i], hH, i < 2 ? PRIMARY : i >= 6 ? ACCENT : "0F5F58", t, {
+      color: WHITE,
+      bold: true,
+      size: 10
+    });
   });
   // 数据行
   const rH = 0.4;
-  let y = y1 + hH + hH2;
+  let y = y1 + hH;
   const rows = [
-    { idx: "1", name: "张三", items: [["笔记本", "¥5.00", "2", "¥10.00"], ["钢笔", "¥3.00", "1", "¥3.00"]], total: "¥13.00" },
-    { idx: "2", name: "李四", items: [["笔记本", "¥5.00", "1", "¥5.00"]], total: "¥5.00" }
+    { idx: "1", name: "张三", items: [["笔记本", "¥5.00", "2", "¥10.00"], ["钢笔", "¥3.00", "1", "¥3.00"]] },
+    { idx: "2", name: "李四", items: [["笔记本", "¥5.00", "1", "¥5.00"]] }
   ];
   rows.forEach((r) => {
     const h = rH * r.items.length;
@@ -667,21 +665,20 @@ divider("03", "导入导出与打印", ["格式容错", "数据安检", "Excel /
       rect(colX[4], yy, colW[4], rH, WHITE, it[2], { size: 10 });
       rect(colX[5], yy, colW[5], rH, WHITE, it[3], { align: "right", size: 10 });
     });
-    rect(colX[6], y, colW[6], h, "FAFBFC", r.total, { align: "right", bold: true, size: 10 });
+    rect(colX[6], y, colW[6], h, "FAFBFC", "", {});
     rect(colX[7], y, colW[7], h, "FAFBFC", "", {});
-    rect(colX[8], y, colW[8], h, "FAFBFC", "", {});
     y += h;
   });
-  // 合计行
-  rect(colX[0], y, colW[0] + colW[1] + colW[2] + colW[3] + colW[4] + colW[5], 0.36, PANEL_DEEP, "合计（2 人 / 4 件）", { align: "left", bold: true, size: 10 });
-  rect(colX[6], y, colW[6], 0.36, PANEL_DEEP, "¥18.00", { align: "right", bold: true, size: 10 });
-  rect(colX[7], y, colW[7], 0.36, PANEL_DEEP, "", {});
-  rect(colX[8], y, colW[8], 0.36, PANEL_DEEP, "", {});
-  s.addText("页脚：发放人（签字）________   监发人（签字）________   ·   全表实线边框 · 金额 = 单价 × 数量 · 合计 = 每人全部金额之和", { x: M, y: y + 0.44, w: 12.23, h: 0.32, fontSize: 11, fontFace: F, color: MUTED, margin: 0 });
+  // 合计行：数量列汇总件数、总计列汇总金额（与真实表格列结构一致）
+  rect(colX[0], y, colW[0] + colW[1] + colW[2] + colW[3], 0.36, PANEL_DEEP, "合计（2 人）", { align: "left", bold: true, size: 10 });
+  rect(colX[4], y, colW[4], 0.36, PANEL_DEEP, "4", { bold: true, size: 10 });
+  rect(colX[5], y, colW[5], 0.36, PANEL_DEEP, "¥18.00", { align: "right", bold: true, size: 10 });
+  rect(colX[6], y, colW[6] + colW[7], 0.36, PANEL_DEEP, "", {});
+  s.addText("页脚：发放人（签字）________   监发人（签字）________   ·   完整实线边框 · 总计 = 单价 × 数量 · 表末合计行汇总件数与金额", { x: M, y: y + 0.44, w: 12.23, h: 0.32, fontSize: 11, fontFace: F, color: MUTED, margin: 0 });
   const pts = [
-    ["左侧固定列 + 两级分组表头", "序号 / 姓名纵向合并，姓名只出现一次；右侧「物资及单价 / 合计」与「签领及备注」层级清晰"],
-    ["数据完整无遗漏", "物资名称 / 单价 / 数量 / 金额（行小计）/ 合计（每人）/ 签领 / 备注，表末另起总计行"],
-    ["长名称完整换行", "物资名称自动换行不截断；每项物资必填单价（两位小数），合计与单价 × 数量严格一致"]
+    ["单行八列表头", "左侧固定 序号 / 姓名，其后物资名称 / 单价 / 数量 / 总计 / 签领 / 备注，一眼看清"],
+    ["数据完整无遗漏", "总计 = 单价 × 数量；表末合计行在「数量」列汇总件数、在「总计」列汇总总金额"],
+    ["姓名单次出现", "同一人多项物资时 序号 / 姓名 / 签领 / 备注纵向合并；长名称自动换行不截断"]
   ];
   pts.forEach(([t, d], i) => {
     const yy = 4.95 + i * 0.66;
@@ -696,36 +693,35 @@ divider("03", "导入导出与打印", ["格式容错", "数据安检", "Excel /
   header(s, "PRINT 2/2", "单页优先 · 跨页不断链：每页重复表头，人员块不拆散");
   // 左：密度自适应阶梯
   cardShadow(s, M, 1.85, 5.95, 4.15);
-  s.addText("① 优先单页：四档密度自适应", { x: M + 0.25, y: 2.0, w: 5.4, h: 0.36, fontSize: 14.5, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
+  s.addText("① 优先单页：三档密度自适应", { x: M + 0.25, y: 2.0, w: 5.4, h: 0.36, fontSize: 14.5, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
   const dens = [
-    ["normal", "11.5px · 常规", "3 人 × 2 项", "01BC9B"],
-    ["compact", "10.5px · 紧凑", "8 人 × 3 项", "14A89C"],
-    ["dense", "9.5px · 紧密", "10 人 × 3 项 + 备注", "0F766E"],
-    ["ultra", "8.5px · 极限单页", "10 人 × 4 项（40 行）", "0C5F58"]
+    ["normal", "12px · 宽松（9pt）", "3 人 × 2 项", "01BC9B"],
+    ["compact", "11px · 标准（8.3pt）", "8 人 × 2 项", "14A89C"],
+    ["dense", "10px · 紧凑（7.5pt）", "10 人 × 3 项", "0F766E"]
   ];
   dens.forEach(([k, fs, eg, color], i) => {
     const yy = 2.5 + i * 0.68;
     s.addShape(p.shapes.ROUNDED_RECTANGLE, { x: M + 0.25, y: yy, w: 1.15, h: 0.46, fill: { color }, rectRadius: 0.08, line: { type: "none" } });
     s.addText(k, { x: M + 0.25, y: yy, w: 1.15, h: 0.46, fontSize: 11, bold: true, fontFace: "Consolas", color: WHITE, align: "center", valign: "middle", margin: 0 });
-    s.addText(fs, { x: M + 1.55, y: yy, w: 1.85, h: 0.46, fontSize: 11.5, bold: true, fontFace: F, color: TEXT, valign: "middle", margin: 0 });
-    s.addText(eg, { x: M + 3.4, y: yy, w: 2.35, h: 0.46, fontSize: 11, fontFace: F, color: MUTED, valign: "middle", margin: 0 });
+    s.addText(fs, { x: M + 1.55, y: yy, w: 2.05, h: 0.46, fontSize: 11.5, bold: true, fontFace: F, color: TEXT, valign: "middle", margin: 0 });
+    s.addText(eg, { x: M + 3.7, y: yy, w: 2.05, h: 0.46, fontSize: 11, fontFace: F, color: MUTED, valign: "middle", margin: 0 });
   });
-  s.addText("仅收紧字号 / 行距 / 内边距，不改任何数据；实测 40 行可完整放进一页 A4 横向。可在「打印预览」中实时切换 优先单页 / 优先可读。", { x: M + 0.25, y: 5.3, w: 5.45, h: 0.5, fontSize: 11, fontFace: F, color: "B45309", margin: 0 });
+  s.addText("仅收紧字号 / 行距 / 内边距，不改任何数据；最小约 7.5pt，不再出现 6.4pt 超小字号。可在「打印预览」中实时切换 优先单页 / 优先可读。", { x: M + 0.25, y: 5.3, w: 5.45, h: 0.5, fontSize: 11, fontFace: F, color: "B45309", margin: 0 });
 
   // 右：多页兜底
   cardShadow(s, 6.78, 1.85, 6.0, 4.15);
   s.addText("② 装不下时：可读密度分页", { x: 7.03, y: 2.0, w: 5.5, h: 0.36, fontSize: 14.5, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
   s.addShape(p.shapes.RECTANGLE, { x: 7.03, y: 2.5, w: 5.5, h: 0.42, fill: { color: PRIMARY }, line: { type: "none" } });
-  s.addText("每页自动重复表头：序号 / 姓名 / 物资及单价 / 合计 / 签领及备注", { x: 7.13, y: 2.5, w: 5.3, h: 0.42, fontSize: 9.5, bold: true, fontFace: F, color: WHITE, valign: "middle", margin: 0 });
+  s.addText("每页自动重复表头：序号 / 姓名 / 物资名称 / 单价 / 数量 / 总计 / 签领 / 备注", { x: 7.13, y: 2.5, w: 5.3, h: 0.42, fontSize: 9.5, bold: true, fontFace: F, color: WHITE, valign: "middle", margin: 0 });
   s.addShape(p.shapes.RECTANGLE, { x: 7.03, y: 2.98, w: 5.5, h: 1.0, fill: { color: PANEL_DEEP }, line: { type: "none" } });
   s.addText("第 1 页 · 王五的 14 项（块内不跨页）", { x: 7.18, y: 3.08, w: 5.2, h: 0.32, fontSize: 12, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
-  s.addText("姓名 / 序号 / 合计 / 签领 / 备注纵向合并；块内不截断", { x: 7.18, y: 3.44, w: 5.2, h: 0.36, fontSize: 11, fontFace: F, color: TEXT, margin: 0 });
+  s.addText("序号 / 姓名 / 签领 / 备注纵向合并；块内不截断", { x: 7.18, y: 3.44, w: 5.2, h: 0.36, fontSize: 11, fontFace: F, color: TEXT, margin: 0 });
   s.addShape(p.shapes.RECTANGLE, { x: 7.03, y: 4.12, w: 5.5, h: 1.0, fill: { color: PANEL }, line: { type: "none" } });
   s.addText("第 2 页 · 表头重复 + 王五（续）", { x: 7.18, y: 4.22, w: 5.2, h: 0.32, fontSize: 12, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
-  s.addText("续块合计列显示「—」不重复金额；页脚自动加「第 X 页 / 共 Y 页」", { x: 7.18, y: 4.58, w: 5.2, h: 0.36, fontSize: 11, fontFace: F, color: TEXT, margin: 0 });
-  s.addText("多页输出固定使用可读的 dense（约 7pt），不会整份文档缩成 ultra 超小字号；优先可读模式字号不低于约 7.5pt，放不下直接分页。", { x: 7.03, y: 5.3, w: 5.55, h: 0.5, fontSize: 11, fontFace: F, color: "B45309", margin: 0 });
+  s.addText("页脚自动加「第 X 页 / 共 Y 页」；块级分页模拟与实际页数一致", { x: 7.18, y: 4.58, w: 5.2, h: 0.36, fontSize: 11, fontFace: F, color: TEXT, margin: 0 });
+  s.addText("多页输出固定使用标准档 compact（约 8.3pt），不会整份文档缩成超小字号；优先可读模式单页不低于约 8.3pt，放不下直接分页。", { x: 7.03, y: 5.3, w: 5.55, h: 0.5, fontSize: 11, fontFace: F, color: "B45309", margin: 0 });
 
-  s.addText("打印预览按 A4 内容宽度实时渲染 → 单页优先（4 档密度）→ 仍装不下才分页：可读密度 + 每页重复表头 + 页脚页码 + 10/12/14mm 页边距。", { x: M, y: 6.3, w: 12.23, h: 0.4, fontSize: 13.5, bold: true, fontFace: F, color: "B45309", margin: 0 });
+  s.addText("打印预览按 A4 内容宽度实时渲染 → 单页优先（三档密度）→ 仍装不下才分页：标准密度 + 每页重复表头 + 页脚页码 + 10/12/14mm 页边距。", { x: M, y: 6.3, w: 12.23, h: 0.4, fontSize: 13.5, bold: true, fontFace: F, color: "B45309", margin: 0 });
 })();
 
 /* =============== 28 章节页 04 =============== */
@@ -940,7 +936,7 @@ divider("04", "技术架构", ["三进程模型", "数据流动", "确定性设�
     s.addText(t, { x: 7.55, y: y, w: 5.2, h: 0.4, fontSize: 15.5, bold: true, fontFace: F, color: PRIMARY, margin: 0 });
     s.addText(d, { x: 7.55, y: y + 0.4, w: 5.2, h: 0.42, fontSize: 12.5, fontFace: F, color: MUTED, margin: 0 });
   });
-  s.addText("数据来源：vitest 运行报告（2026-12，v1.2.0）", { x: M, y: 6.45, w: 8, h: 0.32, fontSize: 12, fontFace: F, color: MUTED, margin: 0 });
+  s.addText("数据来源：vitest 运行报告（2026-12，v1.3.0）", { x: M, y: 6.45, w: 8, h: 0.32, fontSize: 12, fontFace: F, color: MUTED, margin: 0 });
 })();
 
 /* =============== 36 CI/CD =============== */
@@ -1080,7 +1076,7 @@ divider("05", "使用指南与展望", ["五步上手", "快捷键", "性能指�
   const ver = [
     ["v1.0.0", "2025-08", "三策略 · 打印导出 · 项目文件 · 撤销重做", false],
     ["v1.1.3", "2026-11", "麒麟一键安装 .run · GLIBC 2.25 Linux 运行时 · 安装自检与回滚 · x64/ARM64 双架构", false],
-    ["v1.2.0（当前）", "2026-12", "打印预览与优先可读 · Worker 进度/取消 · 历史内存预算 · 方差目标与自定义上限 · E2E 与元数据单一来源", true],
+    ["v1.3.0（当前）", "2026-12", "八列单行表头 · 完整边框 · 多页重复表头与页码 · 三档密度（继承 1.2.0 打印预览 / Worker / 内存预算）", true],
     ["未来", "—", "边距/纸张配置 · 代码签名 · 界面主题 · 导入预览", false]
   ];
   ver.forEach(([t, d, desc, cur], i) => {
@@ -1092,8 +1088,8 @@ divider("05", "使用指南与展望", ["五步上手", "快捷键", "性能指�
   });
   card(s, M, 5.4, 12.23, 1.15, PANEL);
   s.addText([
-    { text: "v1.2.0 更新（节选）：", options: { bold: true, color: PRIMARY, breakLine: true } },
-    { text: "打印预览（实时切换优先单页 / 优先可读）· 分配算法移入 Worker（进度 / 取消）· 撤销历史 48MB 内存预算 · 自定义每人上限与方差优化目标 · Electron E2E 冒烟与版本/测试数单一来源 · 203 项测试与安装器验收", options: { color: TEXT } }
+    { text: "v1.3.0 更新（节选）：", options: { bold: true, color: PRIMARY, breakLine: true } },
+    { text: "发放表改为八列单行表头（序号 / 姓名 / 物资名称 / 单价 / 数量 / 总计 / 签领 / 备注）· 表格完整实线边框与固定列宽 · 同一人姓名纵向合并 · 多页自动重复表头并附「第 X 页 / 共 Y 页」页码 · 9pt / 8.3pt / 7.5pt 三档密度自适应 · CSV / XLSX 与打印口径统一 · 203 项测试与安装器验收", options: { color: TEXT } }
   ], { x: 0.9, y: 5.4, w: 11.6, h: 1.15, fontSize: 13.5, fontFace: F, paraSpaceAfter: 5, valign: "middle", margin: 0 });
 })();
 
@@ -1106,7 +1102,7 @@ divider("05", "使用指南与展望", ["五步上手", "快捷键", "性能指�
   s.addShape(p.shapes.OVAL, { x: 8.68, y: 4.28, w: 0.68, h: 0.68, fill: { color: PRIM_MID }, line: { type: "none" } });
   s.addText("谢谢观看", { x: 0, y: 2.0, w: W, h: 1.0, fontSize: 50, bold: true, fontFace: F, color: WHITE, align: "center", charSpacing: 6, margin: 0 });
   s.addText("愿每一次发放，都分得明明白白", { x: 0, y: 3.1, w: W, h: 0.5, fontSize: 18, fontFace: F, color: PRIM_SOFT, align: "center", margin: 0 });
-  s.addText("github.com/lzh745200/material-balancer   ·   v1.2.0   ·   MIT License",
+  s.addText("github.com/lzh745200/material-balancer   ·   v1.3.0   ·   MIT License",
     { x: 0, y: 5.55, w: W, h: 0.4, fontSize: 14, fontFace: F, color: PRIM_SOFT, align: "center", margin: 0 });
 })();
 

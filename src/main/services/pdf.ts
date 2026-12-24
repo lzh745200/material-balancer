@@ -157,7 +157,7 @@ export async function generatePdf(
         displayHeaderFooter: true,
         headerTemplate: '<span></span>',
         footerTemplate:
-          '<div style="width:100%;font-size:8px;text-align:center;color:#666;">' +
+          '<div style="width:100%;font-size:9px;text-align:center;color:#222;">' +
           '第 <span class="pageNumber"></span> 页 / 共 <span class="totalPages"></span> 页</div>'
       })
     }

@@ -325,10 +325,8 @@ export function useProjectActions() {
     if (!plan.singlePage && !store.printPageNumbers) {
       ElMessage.info(`内容约 ${plan.estimatedPages} 页，已自动附加页码并逐页重复表头。`)
     }
-    if (plan.density === 'ultra') {
-      ElMessage.info(
-        '为放进单页已自动使用极小字号（约 6.4pt）；可在「打印预览」中切换为「优先可读」。'
-      )
+    if (plan.density === 'dense' && plan.singlePage) {
+      ElMessage.info('当前为紧凑字号单页排版；如需更宽松字号可在「打印预览」切换「优先可读」。')
     }
     const res = await window.api.exportPdf(
       buildHtml(rows),

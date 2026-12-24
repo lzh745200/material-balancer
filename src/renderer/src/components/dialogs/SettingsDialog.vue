@@ -63,7 +63,7 @@
           </el-radio-group>
         </div>
         <div class="hint block-hint">
-          优先单页：自动收紧字号/行距尽量放进一页（最紧约 6.4pt）；优先可读：字号不低于约 7.5pt，放不下自动分页并重复表头。
+          优先单页：自动在 9pt / 8.3pt / 7.5pt 三档中尽量放入一页；优先可读：单页只用 9pt / 8.3pt，放不下自动按 8.3pt 分页、重复表头并附页码。
         </div>
       </el-form-item>
       <el-form-item label="优化轮数">

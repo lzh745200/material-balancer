@@ -449,7 +449,7 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv（A4 横向发放表
     ).toThrow(/缺少有效单价/)
   })
 
-  it('打印 HTML：A4 横向、页面设置、边框、两级表头与重复表头规则', () => {
+  it('打印 HTML：A4 横向、页面设置、完整边框、八列顺序与重复表头规则', () => {
     const html = buildPrintHtml(baseInput)
     // 页面设置：A4 横向 + 页边距；保留字体注入与页码覆盖标记
     expect(html).toContain('@page { size: A4 landscape; margin: 10mm 12mm; }')
@@ -461,43 +461,43 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv（A4 横向发放表
     expect(html).toContain('<span class="issuer">制表单位：某某单位工会</span>')
     expect(html).toContain('<span class="time">制表时间：2026-12-17 21:40</span>')
     expect(html.indexOf('制表单位：')).toBeLessThan(html.indexOf('制表时间：'))
-    // 左侧固定列：序号 / 姓名（纵向合并两行表头）
-    expect(html).toContain('<th rowspan="2">序号</th><th rowspan="2">姓名</th>')
-    // 右侧两级表头：分组 + 子列，字段层级清晰
-    expect(html).toContain('<th colspan="5" class="th-group">物资及单价 / 合计</th>')
-    expect(html).toContain('<th colspan="2" class="th-group">签领及备注</th>')
+    // 单行八列表头，顺序严格为：序号｜姓名｜物资名称｜单价｜数量｜总计｜签领｜备注
     expect(html).toContain(
-      '<th>物资名称</th><th>单价</th><th>数量</th><th>金额<span class="sub">单价 × 数量</span></th><th>合计<span class="sub">每人</span></th><th>签领</th><th>备注</th>'
+      '<thead><tr><th>序号</th><th>姓名</th><th>物资名称</th><th>单价</th><th>数量</th><th>总计</th><th>签领</th><th>备注</th></tr></thead>'
     )
-    // 表头顺序：序号 → 姓名 → 物资分组 → 签领分组
-    expect(html.indexOf('序号')).toBeLessThan(html.indexOf('物资及单价 / 合计'))
-    expect(html.indexOf('物资及单价 / 合计')).toBeLessThan(html.indexOf('签领及备注'))
-    // 九列宽度固定，合计 100%
-    expect(html).toContain('col.col-idx { width: 4%; }')
-    expect(html).toContain('col.col-item { width: 24%; }')
-    expect(html).toContain('col.col-total { width: 11%; }')
-    // 全边框 + 列宽固定 + 表头每页重复 + 人员块不跨页
+    expect(html).not.toContain('th-group')
+    expect(html).not.toContain('<th rowspan=')
+    // 八列宽度固定，合计 100%
+    expect(html).toContain('col.col-idx { width: 6%; }')
+    expect(html).toContain('col.col-name { width: 11%; }')
+    expect(html).toContain('col.col-item { width: 26%; }')
+    expect(html).toContain('col.col-price { width: 12%; }')
+    expect(html).toContain('col.col-qty { width: 8%; }')
+    expect(html).toContain('col.col-amount { width: 13%; }')
+    expect(html).toContain('col.col-sign { width: 11%; }')
+    expect(html).toContain('col.col-remark { width: 13%; }')
+    expect((html.match(/<col class=/g) ?? []).length).toBe(8)
+    // 完整边框 + 列宽固定 + 表头每页重复 + 人员块不跨页
     expect(html).toContain('border-collapse: collapse')
-    expect(html).toContain('border: 1px solid #222')
+    expect(html).toContain('border: 1.5px solid #111')
+    expect(html).toContain('border: 1px solid #1f1f1f')
     expect(html).toContain('table-layout: fixed')
     expect(html).toContain('thead { display: table-header-group; }')
     expect(html).toContain('tbody.person-block { break-inside: avoid; page-break-inside: avoid; }')
-    // 金额两位小数、数量独立成列、每人合计、总计行
+    // 单价、数量、总计（=单价×数量）逐行展示；底部合计行汇总件数与总金额
     expect(html).toContain('¥5.00')
-    expect(html).toContain('¥10.00')
+    expect(html).toContain('<td class="r amount-cell">¥10.00</td>')
     expect(html).toContain('<td class="c">2</td>')
-    expect(html).toContain('<td class="total-cell" rowspan="1">¥10.00</td>')
-    expect(html).toContain('合计（2 人 / 4 件）')
-    expect(html).toContain('¥14.00')
+    expect(html).toContain('<td class="total-label" colspan="4">合计（2 人）</td><td class="c">4</td><td class="r">¥14.00</td>')
     // HTML 转义
     expect(html).not.toContain('李<四>')
     expect(html).toContain('李&lt;四&gt;')
   })
 
-  it('打印 HTML：密度自适应，内容少用 normal，临界内容压到 ultra 单页，超量改 dense 多页', () => {
+  it('打印 HTML：密度自适应且所有档位字号不低于 7.5pt，多页统一使用 compact', () => {
     const small = buildPrintHtml(baseInput)
     expect(small).toMatch(
-      /<body class="d-normal" data-density="normal" data-single-page="true" data-density-mode="single" data-font-pt="8\.6">/
+      /<body class="d-normal" data-density="normal" data-single-page="true" data-density-mode="single" data-font-pt="9">/
     )
 
     const mkUnits = (n: number) =>
@@ -512,15 +512,13 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv（A4 横向发放表
         ...Object.fromEntries(units.map((u) => [u.unitId, 'p1']))
       })
 
-    // 40 行：normal/compact/dense 都放不下一页，但压到 ultra 可完整放进一页
-    const fit40 = buildPrintHtml({ ...baseInput, rows: onePerson(mkUnits(40)) })
-    expect(fit40).toMatch(/<body class="d-ultra" data-density="ultra" data-single-page="true"/)
-    // 80 行：四档都放不进一页 → 多页输出使用可读的 dense，而不是 ultra 超小字号
+    // 超量数据：多页统一使用 compact（约 8.3pt），绝不使用 6.4pt 超小字号
     const many80 = buildPrintHtml({ ...baseInput, rows: onePerson(mkUnits(80)) })
-    expect(many80).toMatch(/<body class="d-dense" data-density="dense" data-single-page="false"/)
+    expect(many80).toMatch(/<body class="d-compact" data-density="compact" data-single-page="false"/)
+    expect(many80).not.toContain('d-ultra')
   })
 
-  it('优先可读模式：字号不低于约 7.5pt，放不下时用 compact 走多页', () => {
+  it('优先可读模式：单页只用 normal / compact，放不下时用 compact 走多页', () => {
     const mkUnits = (n: number) =>
       Array.from({ length: n }, (_, i) => ({
         unitId: `m${i + 1}#1`,
@@ -533,51 +531,40 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv（A4 横向发放表
         ...Object.fromEntries(units.map((u) => [u.unitId, 'p1']))
       })
 
-    // 少量数据：正常单页，字号 8.6pt
     const small = planPrint(rows, '¥', false, 'readable')
     expect(small.density).toBe('normal')
-    expect(small.fontPt).toBeGreaterThanOrEqual(7.5)
+    expect(small.fontPt).toBe(9)
     expect(small.singlePage).toBe(true)
 
-    // 40 行：优先单页会压到 ultra（6.4pt），优先可读绝不使用低于 7.5pt 的档位
-    const rows40 = onePerson(mkUnits(40))
-    const single40 = planPrint(rows40, '¥', false, 'single')
-    expect(single40.density).toBe('ultra')
-    expect(single40.fontPt).toBeLessThan(7.5)
-    const readable40 = planPrint(rows40, '¥', false, 'readable')
-    expect(readable40.fontPt).toBeGreaterThanOrEqual(7.5)
-    expect(['normal', 'compact']).toContain(readable40.density)
-    expect(readable40.singlePage).toBe(false)
-    expect(readable40.estimatedPages).toBeGreaterThanOrEqual(2)
-
-    // HTML 同样遵守优先可读：使用 compact 多页，不出现 ultra
-    const html = buildPrintHtml({ ...baseInput, rows: rows40, densityMode: 'readable' })
-    expect(html).toMatch(/<body class="d-compact" data-density="compact" data-single-page="false" data-density-mode="readable"/)
-    expect(html).not.toContain('data-density="ultra"')
+    // 找一个「优先单页用 dense 勉强装下一页、优先可读则不压到 dense」的临界规模
+    let criticalRows = null
+    for (let n = 10; n <= 80; n++) {
+      const r = onePerson(mkUnits(n))
+      const single = planPrint(r, '¥', false, 'single')
+      const readable = planPrint(r, '¥', false, 'readable')
+      if (single.singlePage && single.density === 'dense' && !readable.singlePage) {
+        criticalRows = r
+        expect(single.fontPt).toBe(7.5)
+        expect(readable.density).toBe('compact')
+        expect(readable.fontPt).toBeGreaterThanOrEqual(8)
+        break
+      }
+    }
+    expect(criticalRows).not.toBeNull()
+    if (criticalRows) {
+      const html = buildPrintHtml({ ...baseInput, rows: criticalRows, densityMode: 'readable' })
+      expect(html).toContain('data-density-mode="readable"')
+      expect(html).toContain('data-single-page="false"')
+      expect(html).not.toContain('data-density="dense"')
+    }
   })
 
-  it('planPrint：少量数据单页；临界量压到 ultra 单页；超大量判定多页并给出估算页数', () => {
+  it('planPrint：少量数据单页；超大量判定多页 compact 并给出估算页数', () => {
     const small = planPrint(rows, '¥', false)
     expect(small.density).toBe('normal')
     expect(small.singlePage).toBe(true)
     expect(small.estimatedPages).toBe(1)
     expect(small.bodyRows).toBe(3)
-
-    const units40 = Array.from({ length: 40 }, (_, i) => ({
-      unitId: `m${i + 1}#1`,
-      materialId: `m${i + 1}`,
-      name: `物${i + 1}`,
-      price: 1
-    }))
-    const fit40 = planPrint(
-      buildPersonRows([{ id: 'p1', name: '张三' }], units40, {
-        ...Object.fromEntries(units40.map((u) => [u.unitId, 'p1']))
-      }),
-      '¥',
-      false
-    )
-    expect(fit40.density).toBe('ultra')
-    expect(fit40.singlePage).toBe(true)
 
     const units = Array.from({ length: 300 }, (_, i) => ({
       unitId: `m${i + 1}#1`,
@@ -592,7 +579,8 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv（A4 横向发放表
       '¥',
       true
     )
-    expect(huge.density).toBe('dense')
+    expect(huge.density).toBe('compact')
+    expect(huge.fontPt).toBeGreaterThanOrEqual(8)
     expect(huge.singlePage).toBe(false)
     expect(huge.estimatedPages).toBeGreaterThan(1)
     // 估算高度必须超过可用高度（否则不应判定多页）
@@ -608,11 +596,11 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv（A4 横向发放表
     // 张三只有 1 项物资：rowspan=1，同样只出现一次
     expect((html.match(/>张三</g) ?? []).length).toBe(1)
     expect(html).toContain('<td class="c name-cell" rowspan="1">张三</td>')
-    // 第二行不再出现序号/姓名/合计/签领/备注等纵向合并单元格
+    // 第二行不再出现序号/姓名/签领/备注等纵向合并单元格，但仍有自己的总计金额
     const liRow2 = html.split('<tbody class="person-block">')[2].split('</tr>')[1]
     expect(liRow2).not.toContain('name-cell')
     expect(liRow2).not.toContain('idx-cell')
-    expect(liRow2).not.toContain('total-cell')
+    expect(liRow2).not.toContain('rowspan')
     expect(liRow2).not.toContain('class="sign"')
     // 序号列按人员顺序递增
     expect(html).toContain('<td class="idx-cell" rowspan="1">1</td>')
@@ -649,9 +637,9 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv（A4 横向发放表
     expect(html).toContain('（无分配物资）')
     expect(html).toContain('.foot')
     expect(html).toContain('break-inside: avoid')
-    expect(html).toContain('合计（2 人 / 1 件）')
-    // 无物资人员：合计列如实显示 0，不留空
-    expect(html).toContain('<td class="total-cell">¥0.00</td>')
+    expect(html).toContain('合计（2 人）')
+    // 无物资人员：总计列如实显示 ¥0.00，不留空
+    expect(html).toContain('<td class="r">¥0.00</td>')
   })
 
   it('小块人员整块不跨页；超过 14 行的大块自动分块并标注（续），每块姓名仍只出现一次', () => {
@@ -681,8 +669,9 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv（A4 横向发放表
     expect((large.match(/<tbody class="person-block">/g) ?? []).length).toBe(2)
     expect(large).toContain('<td class="c name-cell" rowspan="14">张三</td>')
     expect(large).toContain('<td class="c name-cell" rowspan="1">张三（续）</td>')
-    // 续块不重复个人合计（避免同一金额出现两次造成误读）
-    expect(large).toContain('<td class="total-cell" rowspan="1">—</td>')
+    // 每个块仍只包含序号/姓名/签领/备注四个纵向合并单元格，不引入跨页的个人汇总列
+    const chunkCount = (large.match(/<tbody class="person-block">/g) ?? []).length
+    expect((large.match(/class="sign" rowspan=/g) ?? []).length).toBe(chunkCount)
     expect((large.match(/张三/g) ?? []).length).toBe(2)
   })
 
@@ -699,24 +688,27 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv（A4 横向发放表
       ...baseInput,
       rows: buildPersonRows([{ id: 'p1', name: '张三' }], units, assignment)
     })
-    // 10 行未超过 14 行上限，但 200 字长名称让每行约 9 行高，单页装不下必须按高度拆块
+    // 10 行未超过 14 行上限，但 200 字长名称让每行变高，单页装不下必须按高度拆块
     const blocks = html.split('<tbody class="person-block">').length - 1
     expect(blocks).toBeGreaterThan(1)
     // 每个块的 rowspan 行数都小于 10，块内不跨页
     const spans = [...html.matchAll(/<td class="c name-cell" rowspan="(\d+)">/g)].map((m) => Number(m[1]))
     expect(spans.reduce((a, b) => a + b, 0)).toBe(10)
     expect(Math.max(...spans)).toBeLessThan(10)
-    expect((html.match(/<td class="total-cell" rowspan="\d+">—<\/td>/g) ?? []).length).toBe(blocks - 1)
+    // 按高度切出的每个块高度均不超过单页可用表体高度
+    for (const b of html.split('<tbody class="person-block">').slice(1)) {
+      expect(b.split('</tbody>')[0].match(/<tr>/g)?.length ?? 0).toBeLessThan(10)
+    }
   })
 
-  it('CSV 明细：九列表头与发放表一致，序号/姓名/合计只写在首行，含合计行', () => {
+  it('CSV 明细：八列表头与发放表一致，序号/姓名只写在首行，总计=单价×数量并含合计行', () => {
     const csv = buildDetailCsv(rows)
     const lines = csv.trim().split('\r\n')
-    expect(lines[0]).toBe('序号,姓名,物资名称,单价,数量,金额,合计,签领,备注')
-    expect(lines[1]).toBe('1,张三,笔记本,5,2,10,10,,')
-    expect(lines[2]).toBe('2,李<四>,钢笔,3,1,3,4,,')
-    expect(lines[3]).toBe(',,橡皮,1,1,1,,,')
-    expect(lines[lines.length - 1]).toBe('合计（2 人 / 4 件）,,,,,,14,,')
+    expect(lines[0]).toBe('序号,姓名,物资名称,单价,数量,总计,签领,备注')
+    expect(lines[1]).toBe('1,张三,笔记本,5,2,10,,')
+    expect(lines[2]).toBe('2,李<四>,钢笔,3,1,3,,')
+    expect(lines[3]).toBe(',,橡皮,1,1,1,,')
+    expect(lines[lines.length - 1]).toBe('合计（2 人）,,,,4,14,,')
     expect(csv.includes('"张三"')).toBe(false)
   })
 
@@ -737,7 +729,7 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv（A4 横向发放表
       { 'm1#1': 'p1' }
     )
     const csv = buildDetailCsv(tricky)
-    expect(csv).toContain('1,"张,三","笔记本""A4""",1,1,1,1,,')
+    expect(csv).toContain('1,"张,三","笔记本""A4""",1,1,1,,')
   })
 
   it('XLSX 合计金额按两位小数归一，避免浮点尾差', () => {
@@ -757,7 +749,7 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv（A4 横向发放表
     expect(summary[3]).toEqual(['', '合计', 2, 0.3])
   })
 
-  it('XLSX 导出：分配明细九列、姓名等纵向合并，按人汇总数值正确', () => {
+  it('XLSX 导出：分配明细八列、序号/姓名/签领/备注纵向合并，按人汇总数值正确', () => {
     const xlsxRows = buildPersonRows(
       [
         { id: 'p1', name: '张三' },
@@ -773,13 +765,13 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv（A4 横向发放表
     const wb = XLSX.read(buildXlsxWorkbook(xlsxRows, 'T', '¥'), { type: 'buffer' })
     expect(wb.SheetNames).toEqual(['分配明细', '按人汇总'])
     const detail = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets['分配明细'], { header: 1 })
-    expect(detail[0]).toEqual(['序号', '姓名', '物资名称', '单价', '数量', '金额', '合计', '签领', '备注'])
-    expect(detail[1]).toEqual([1, '张三', '笔记本', 5, 2, 10, 10, '', ''])
-    expect(detail[2]).toEqual([2, '李四', '钢笔', 3, 1, 3, 3, '', ''])
-    expect(detail[3]).toEqual(['合计（2 人 / 3 件）', '', '', '', '', '', 13, '', ''])
+    expect(detail[0]).toEqual(['序号', '姓名', '物资名称', '单价', '数量', '总计', '签领', '备注'])
+    expect(detail[1]).toEqual([1, '张三', '笔记本', 5, 2, 10, '', ''])
+    expect(detail[2]).toEqual([2, '李四', '钢笔', 3, 1, 3, '', ''])
+    expect(detail[3]).toEqual(['合计（2 人）', '', '', '', 3, 13, '', ''])
     expect(wb.Sheets['分配明细']['!merges'] ?? []).toHaveLength(0)
 
-    // 同一人 2 项物资时序号/姓名/合计/签领/备注纵向合并
+    // 同一人 2 项不同物资时序号/姓名/签领/备注纵向合并，总计列逐行显示金额不合并
     const twoItems = buildPersonRows(
       [{ id: 'p1', name: '张三' }],
       [
@@ -790,15 +782,13 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv（A4 横向发放表
     )
     const wb2 = XLSX.read(buildXlsxWorkbook(twoItems, 'T', '¥'), { type: 'buffer' })
     const merges2 = wb2.Sheets['分配明细']['!merges'] ?? []
-    expect(merges2).toHaveLength(5)
+    expect(merges2).toHaveLength(4)
     expect(merges2).toContainEqual({ s: { r: 1, c: 1 }, e: { r: 2, c: 1 } })
     expect(merges2).toContainEqual({ s: { r: 1, c: 6 }, e: { r: 2, c: 6 } })
+    expect(merges2).not.toContainEqual({ s: { r: 1, c: 5 }, e: { r: 2, c: 5 } })
     const detail2 = XLSX.utils.sheet_to_json<unknown[]>(wb2.Sheets['分配明细'], { header: 1 })
-    expect(detail2[1][0]).toBe(1)
-    expect(detail2[1][1]).toBe('张三')
-    expect(detail2[2][1]).toBe('')
-    expect(detail2[1][6]).toBe(8)
-    expect(detail2[2][6]).toBe('')
+    expect(detail2[1]).toEqual([1, '张三', '笔记本', 5, 1, 5, '', ''])
+    expect(detail2[2]).toEqual(['', '', '钢笔', 3, 1, 3, '', ''])
     const summary = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets['按人汇总'], { header: 1 })
     expect(summary).toHaveLength(4)
     expect(summary[1]).toEqual([1, '张三', 2, 10])
@@ -813,7 +803,7 @@ describe('buildPersonRows / buildPrintHtml / buildDetailCsv（A4 横向发放表
     )
     const wb = XLSX.read(buildXlsxWorkbook(risky, 'T', '¥'), { type: 'buffer' })
     const detail = wb.Sheets['分配明细']
-    // 列：A 序号、B 姓名、C 物资名称、D 单价、E 数量、F 金额、G 合计、H 签领、I 备注
+    // 列：A 序号、B 姓名、C 物资名称、D 单价、E 数量、F 总计、G 签领、H 备注
     expect(detail.B2.t).toBe('s')
     expect(detail.C2.t).toBe('s')
     expect(detail.B2.v).toBe('=HYPERLINK("http://x","点")')

@@ -34,19 +34,19 @@
     </div>
 
     <el-alert
-      v-if="plan.density === 'ultra'"
-      type="warning"
-      :closable="false"
-      show-icon
-      title="为放进一页已自动使用极小字号（约 6.4pt），签字可能不便；可切换为「优先可读」，改为多页输出（每页重复表头并带页码）。"
-      class="preview-alert"
-    />
-    <el-alert
-      v-else-if="!plan.singlePage"
+      v-if="!plan.singlePage"
       type="info"
       :closable="false"
       show-icon
-      :title="`内容超出单页，将输出约 ${plan.estimatedPages} 页；每页自动重复表头并附加页码。`"
+      :title="`内容超出单页，将以约 ${plan.fontPt}pt 字号输出约 ${plan.estimatedPages} 页；第 2 页起自动重复表头并附页码。`"
+      class="preview-alert"
+    />
+    <el-alert
+      v-else-if="plan.density === 'dense'"
+      type="info"
+      :closable="false"
+      show-icon
+      :title="`当前以紧凑字号（约 ${plan.fontPt}pt）完整放入一页 A4 横向；如需更宽松字号可切换「优先可读」分页输出。`"
       class="preview-alert"
     />
 
